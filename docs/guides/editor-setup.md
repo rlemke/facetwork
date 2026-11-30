@@ -48,10 +48,13 @@ Under *Settings > Tools > FFL*, set the server command if the IDE cannot find
 ffl lsp`). The catalog uses the database the server's environment points at
 (`FW_MONGODB_URL` and the FFL config), the same as `fw ffl catalog`.
 
-The build uses only the JDK in `JAVA_HOME` (21 or later). Gradle's search for
-other JDKs is switched off in `gradle.properties`: it works by running every JDK
-installed on the machine, and on a Mac with old unnotarized ones that brings up
-macOS's "cannot verify" warning for each. To build against an IDE you already
+The build compiles with JDK 21 exactly (the IntelliJ Platform plugin asks for
+that version). Gradle's search for JDKs is switched off in `gradle.properties`:
+it works by running every JDK installed on the machine, and on a Mac with old
+unnotarized ones that brings up macOS's "cannot verify" warning for each. So
+either run Gradle on a JDK 21 (`JAVA_HOME`), or name the JDK 21 once in your
+own `~/.gradle/gradle.properties`, which lets Gradle itself run on any newer JDK:
+`org.gradle.java.installations.paths=/path/to/jdk-21/Contents/Home`. To build against an IDE you already
 have instead of downloading one, add `-PideaLocalPath="/Applications/IntelliJ
 IDEA.app"`; `./gradlew runIde -PopenPaths="DIR|DIR/file.ffl"` starts a sandbox
 IDE with the plugin to try it.
