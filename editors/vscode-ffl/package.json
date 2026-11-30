@@ -1,0 +1,39 @@
+{
+  "name": "ffl",
+  "displayName": "FFL (Facetwork Flow Language)",
+  "description": "Syntax highlighting for FFL; diagnostics, completion and hover come from `fw ffl lsp`.",
+  "version": "0.1.0",
+  "publisher": "facetwork",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "ffl",
+        "aliases": [
+          "FFL",
+          "ffl"
+        ],
+        "extensions": [
+          ".ffl"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "ffl",
+        "scopeName": "source.ffl",
+        "path": "./syntaxes/ffl.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.python": "python"
+        }
+      }
+    ]
+  }
+}

@@ -21,6 +21,48 @@ Hover prefers the rule doc when the line has a diagnostic, on the assumption
 that if something is wrong here that is what you need — not the signature of
 whatever token happens to be under the cursor.
 
+## IntelliJ IDEA (and the other JetBrains IDEs)
+
+`editors/intellij-ffl/` is a plugin that puts everything in one install:
+
+- colouring from the TextMate grammar in `editors/vscode-ffl/` (Python colouring
+  inside `script { }` blocks, from the IDE's own Python grammar);
+- the language server's diagnostics, completion and hover, through Red Hat's
+  [LSP4IJ](https://plugins.jetbrains.com/plugin/23257-lsp4ij);
+- an **FFL Catalog** tool window: search the workflow catalog (empty search =
+  everything), open a revision in the editor, save the current `.ffl` file as a
+  new revision (also *Tools > Save FFL to Catalog...*), publish, and run with
+  JSON inputs prefilled from the workflow's parameters.
+
+It needs IntelliJ 2024.2 or later (any edition) with LSP4IJ installed.
+
+```bash
+cd editors/intellij-ffl
+./gradlew buildPlugin            # -> build/distributions/intellij-ffl-<version>.zip
+```
+
+Then *Settings > Plugins > ⚙ > Install Plugin from Disk...* and pick the zip.
+Under *Settings > Tools > FFL*, set the server command if the IDE cannot find
+`fw` on its own: an IDE started from the Dock does not have a terminal's
+`PATH`, so give the full path to the repository's `fw` (`/path/to/facetwork/fw
+ffl lsp`). The catalog uses the database the server's environment points at
+(`FW_MONGODB_URL` and the FFL config), the same as `fw ffl catalog`.
+
+The build uses only the JDK in `JAVA_HOME` (21 or later). Gradle's search for
+other JDKs is switched off in `gradle.properties`: it works by running every JDK
+installed on the machine, and on a Mac with old unnotarized ones that brings up
+macOS's "cannot verify" warning for each. To build against an IDE you already
+have instead of downloading one, add `-PideaLocalPath="/Applications/IntelliJ
+IDEA.app"`; `./gradlew runIde -PopenPaths="DIR|DIR/file.ffl"` starts a sandbox
+IDE with the plugin to try it.
+
+**Without the plugin.** LSP4IJ alone can run the server: *Settings > Languages &
+Frameworks > Language Servers > +*, command `fw ffl lsp`, mapping file name
+pattern `*.ffl`. Add colouring with *Settings > Editor > TextMate Bundles > +*
+and the `editors/vscode-ffl` directory. Map by file name pattern, not by a file
+type of your own: a custom file type takes `*.ffl` away from TextMate. You get
+everything but the catalog window.
+
 ## Neovim
 
 ```lua
@@ -41,7 +83,10 @@ vim.api.nvim_create_autocmd("FileType", {
 ## VS Code
 
 VS Code needs a small extension to register the `ffl` language id and launch the
-server; there is no way to add a language from settings alone. The client half
+server; there is no way to add a language from settings alone.
+`editors/vscode-ffl/` is the declarative half (language id, comment and bracket
+rules, the TextMate grammar); copied into `~/.vscode/extensions/` it gives
+colouring on its own. The client half
 is the standard `LanguageClient` boilerplate with:
 
 ```ts
@@ -64,6 +109,27 @@ language-servers = ["facetwork-ffl"]
 command = "fw"
 args = ["ffl", "lsp"]
 ```
+
+## The catalog over the same connection
+
+Besides LSP, the server answers five requests of its own, which is how the
+IntelliJ catalog window reaches the workflow catalog without a second process
+or a server URL:
+
+| Method | Params | Result |
+|---|---|---|
+| `ffl/catalogSearch` | `query`, `kind` (both optional) | entry summaries; no query = every entry |
+| `ffl/catalogGet` | `slug`, `version` | one revision, with `ffl_source` |
+| `ffl/catalogSave` | `slug`, `source`, `kind`, `title`, `tags`, `summary`, `note`, `author` | the new (or identical, `deduped`) revision |
+| `ffl/catalogPublish` | `slug`, `version` | slug, version, status |
+| `ffl/catalogRun` | `slug`, `version`, `inputs`, `allow_unpublished` | the submitted run |
+
+They are advertised under `capabilities.experimental.fflCatalog`. They talk to
+MongoDB, so they run on a worker thread: a slow catalog query never holds up
+diagnostics for the file being typed (measured: diagnostics in 0.45 s while a
+5 s search of 179 entries was still running). A failure comes back as a
+JSON-RPC error with the reason (`cannot reach the workflow catalog: ...`),
+never as an empty result that would read as "the catalog is empty".
 
 ## Checking it works
 

@@ -1,0 +1,422 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "FFL",
+  "scopeName": "source.ffl",
+  "fileTypes": [
+    "ffl"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#script"
+    },
+    {
+      "include": "#prompt"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#statements"
+    },
+    {
+      "include": "#expressions"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.documentation.ffl",
+          "begin": "/\\*\\*(?!/)",
+          "end": "\\*/",
+          "captures": {
+            "0": {
+              "name": "punctuation.definition.comment.ffl"
+            }
+          }
+        },
+        {
+          "name": "comment.block.ffl",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "captures": {
+            "0": {
+              "name": "punctuation.definition.comment.ffl"
+            }
+          }
+        },
+        {
+          "name": "comment.line.double-slash.ffl",
+          "begin": "//",
+          "end": "$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.ffl"
+            }
+          }
+        }
+      ]
+    },
+    "script": {
+      "comment": "script { raw python } — the preprocessor finds the end by brace depth, so nested braces are balanced here too, BEFORE python gets a chance to match them.",
+      "begin": "\\b(script)(?:\\s+(python))?\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.script.ffl"
+        },
+        "2": {
+          "name": "keyword.other.dialect.ffl"
+        },
+        "3": {
+          "name": "punctuation.section.embedded.begin.ffl"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.ffl"
+        }
+      },
+      "contentName": "meta.embedded.block.python source.python",
+      "patterns": [
+        {
+          "include": "#script-braces"
+        },
+        {
+          "include": "source.python"
+        }
+      ]
+    },
+    "script-braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#script-braces"
+        },
+        {
+          "include": "source.python"
+        }
+      ]
+    },
+    "prompt": {
+      "begin": "\\b(prompt)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.prompt.ffl"
+        },
+        "2": {
+          "name": "punctuation.section.block.begin.ffl"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.ffl"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "match": "\\b(system|template|model)\\b",
+          "name": "keyword.other.directive.ffl"
+        },
+        {
+          "include": "#strings"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(namespace)\\s+([A-Za-z_][\\w.]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.namespace.ffl"
+            },
+            "2": {
+              "name": "entity.name.namespace.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(uses?)\\s+([A-Za-z_][\\w.]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.ffl"
+            },
+            "2": {
+              "name": "entity.name.namespace.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(event)\\s+(facet)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.event.ffl"
+            },
+            "2": {
+              "name": "keyword.declaration.facet.ffl"
+            },
+            "3": {
+              "name": "entity.name.function.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(facet)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.facet.ffl"
+            },
+            "2": {
+              "name": "entity.name.function.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(workflow)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.workflow.ffl"
+            },
+            "2": {
+              "name": "entity.name.function.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(schema)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.schema.ffl"
+            },
+            "2": {
+              "name": "entity.name.type.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(environment)\\s+([A-Za-z_]\\w*)\\s*(?=\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.environment.ffl"
+            },
+            "2": {
+              "name": "entity.name.type.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(in)\\s+(environment)\\s+([A-Za-z_][\\w.]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.in.ffl"
+            },
+            "2": {
+              "name": "keyword.other.environment.ffl"
+            },
+            "3": {
+              "name": "entity.name.type.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(implicit)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.implicit.ffl"
+            },
+            "2": {
+              "name": "variable.other.constant.ffl"
+            }
+          }
+        }
+      ]
+    },
+    "statements": {
+      "patterns": [
+        {
+          "match": "\\b(foreach)\\s+([A-Za-z_]\\w*)\\s+(in)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.loop.ffl"
+            },
+            "2": {
+              "name": "variable.other.loop.ffl"
+            },
+            "3": {
+              "name": "keyword.control.loop.ffl"
+            }
+          }
+        },
+        {
+          "comment": "contextual keywords: limit after a foreach source, after after a call",
+          "match": "(?<=[\\w)\\]])\\s+(limit|after)\\b(?=\\s+[\\w$\"])",
+          "captures": {
+            "1": {
+              "name": "keyword.control.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(andThen|when|case|yield|catch)\\b",
+          "name": "keyword.control.ffl"
+        },
+        {
+          "match": "\\b(with)\\s+([A-Za-z_][\\w.]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.with.ffl"
+            },
+            "2": {
+              "name": "entity.other.inherited-class.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(as)\\b",
+          "name": "keyword.other.as.ffl"
+        },
+        {
+          "match": "\\b(sys)\\.(log|assert)\\b",
+          "captures": {
+            "1": {
+              "name": "support.class.sys.ffl"
+            },
+            "2": {
+              "name": "support.function.sys.ffl"
+            }
+          }
+        },
+        {
+          "match": "^\\s*([A-Za-z_]\\w*)\\s*(=)(?!=)",
+          "captures": {
+            "1": {
+              "name": "variable.other.step.ffl"
+            },
+            "2": {
+              "name": "keyword.operator.assignment.ffl"
+            }
+          }
+        }
+      ]
+    },
+    "expressions": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "match": "\\b(String|Long|Int|Double|Boolean|Json)\\b",
+          "name": "support.type.primitive.ffl"
+        },
+        {
+          "match": "\\b(true|false)\\b",
+          "name": "constant.language.boolean.ffl"
+        },
+        {
+          "match": "\\bnull\\b",
+          "name": "constant.language.null.ffl"
+        },
+        {
+          "match": "\\b[0-9]+\\.[0-9]+(?:[eE][+-]?[0-9]+)?\\b",
+          "name": "constant.numeric.float.ffl"
+        },
+        {
+          "match": "\\b[0-9]+\\b",
+          "name": "constant.numeric.integer.ffl"
+        },
+        {
+          "match": "(\\$+)(\\.)([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "variable.language.container.ffl"
+            },
+            "2": {
+              "name": "punctuation.accessor.ffl"
+            },
+            "3": {
+              "name": "variable.other.member.ffl"
+            }
+          }
+        },
+        {
+          "match": "\\b(not\\s+in|in|contains|startsWith|endsWith)\\b",
+          "name": "keyword.operator.word.ffl"
+        },
+        {
+          "match": "([A-Za-z_]\\w*)\\s*(?=\\+?=(?!=))",
+          "name": "variable.parameter.named-argument.ffl"
+        },
+        {
+          "match": "([A-Za-z_][\\w.]*)\\s*(?=\\()",
+          "name": "entity.name.function.call.ffl"
+        },
+        {
+          "match": "([A-Za-z_]\\w*)\\s*(:)(?!:)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.ffl"
+            },
+            "2": {
+              "name": "punctuation.separator.type.ffl"
+            }
+          }
+        },
+        {
+          "match": "=>",
+          "name": "keyword.operator.arrow.ffl"
+        },
+        {
+          "match": "==|!=|>=|<=|>|<",
+          "name": "keyword.operator.comparison.ffl"
+        },
+        {
+          "match": "&&|\\|\\||!",
+          "name": "keyword.operator.logical.ffl"
+        },
+        {
+          "match": "\\+\\+|\\+=|[+\\-*/%]",
+          "name": "keyword.operator.arithmetic.ffl"
+        },
+        {
+          "match": "=",
+          "name": "keyword.operator.assignment.ffl"
+        },
+        {
+          "match": "#\\{",
+          "name": "punctuation.definition.map.begin.ffl"
+        },
+        {
+          "match": "[{}]",
+          "name": "punctuation.section.block.ffl"
+        },
+        {
+          "match": "[()\\[\\],;.]",
+          "name": "punctuation.ffl"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.ffl",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.ffl",
+          "match": "\\\\."
+        }
+      ]
+    }
+  }
+}

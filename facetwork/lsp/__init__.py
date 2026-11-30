@@ -39,6 +39,8 @@ import json
 import logging
 import re
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -248,6 +250,110 @@ def _rule_doc(rule_id: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# Catalog requests (ffl/catalog*)
+# ---------------------------------------------------------------------------
+#
+# Not part of LSP: custom JSON-RPC requests an editor plugin sends over the
+# same connection (the IntelliJ plugin's catalog tool window does), so the
+# editor needs no second process or server URL to reach the workflow catalog.
+# They talk to MongoDB, which can be slow or down, so they run on a worker
+# thread: a slow search must not hold up diagnostics for the file being typed.
+# A failure is a JSON-RPC error carrying the reason, never an empty result
+# that reads as "the catalog is empty".
+
+CATALOG_ERROR = -32001
+
+
+class CatalogError(Exception):
+    """A catalog request failed; the message goes back to the editor."""
+
+
+def _catalog_service_from_config() -> Any:
+    from facetwork.catalog import CatalogService, MongoCatalogStore
+    from facetwork.config import load_config
+    from facetwork.runtime.mongo_store import MongoStore
+
+    store = MongoStore.from_config(load_config(None).mongodb)
+    return CatalogService(MongoCatalogStore(store._db), store)
+
+
+class CatalogRequests:
+    """ffl/catalog* methods over a lazily built CatalogService."""
+
+    METHODS = (
+        "ffl/catalogSearch",
+        "ffl/catalogGet",
+        "ffl/catalogSave",
+        "ffl/catalogPublish",
+        "ffl/catalogRun",
+    )
+
+    def __init__(self, factory: Any = _catalog_service_from_config):
+        self._factory = factory
+        self._svc: Any = None
+        self._lock = threading.Lock()
+
+    def _service(self) -> Any:
+        with self._lock:
+            if self._svc is None:
+                try:
+                    self._svc = self._factory()
+                except Exception as e:  # noqa: BLE001 - reported to the editor
+                    raise CatalogError(f"cannot reach the workflow catalog: {e}") from e
+            return self._svc
+
+    def handle(self, method: str, p: dict[str, Any]) -> Any:
+        svc = self._service()
+        if method == "ffl/catalogSearch":
+            query = (p.get("query") or "").strip()
+            kind = p.get("kind") or None
+            if query:
+                return svc.search(query, kind=kind)
+            rows = svc.list_all()
+            return [r for r in rows if kind is None or r.get("kind") == kind]
+        slug = p.get("slug")
+        if not slug:
+            raise CatalogError(f"{method} needs a slug")
+        if method == "ffl/catalogGet":
+            detail = svc.get(slug, p.get("version"))
+            if detail is None:
+                raise CatalogError(f"no catalog entry {slug!r}")
+            return detail
+        if method == "ffl/catalogSave":
+            from dataclasses import asdict
+
+            res = asdict(
+                svc.save(
+                    slug,
+                    ffl_source=p.get("source") or "",
+                    kind=p.get("kind") or "workflow",
+                    title=p.get("title") or "",
+                    description=p.get("description") or "",
+                    tags=p.get("tags") or [],
+                    depends_on=p.get("depends_on"),
+                    entry_workflow=p.get("entry_workflow") or None,
+                    author=p.get("author") or "editor",
+                    note=p.get("note") or "",
+                    summary=p.get("summary") or "",
+                )
+            )
+            if not res.get("ok"):
+                raise CatalogError(res.get("error") or f"save of {slug!r} failed")
+            return res
+        if method == "ffl/catalogPublish":
+            rev = svc.publish(slug, p.get("version"))
+            return {"slug": rev.slug, "version": rev.version, "status": rev.status}
+        if method == "ffl/catalogRun":
+            return svc.run(
+                slug,
+                version=p.get("version"),
+                inputs=p.get("inputs") or {},
+                allow_unpublished=bool(p.get("allow_unpublished", False)),
+            )
+        raise CatalogError(f"unknown catalog method {method}")
+
+
+# ---------------------------------------------------------------------------
 # JSON-RPC over stdio
 # ---------------------------------------------------------------------------
 
@@ -255,11 +361,21 @@ def _rule_doc(rule_id: str) -> str | None:
 class LanguageServer:
     """Minimal LSP server: diagnostics, completion, hover."""
 
-    def __init__(self, stdin: BinaryIO, stdout: BinaryIO):
+    def __init__(
+        self,
+        stdin: BinaryIO,
+        stdout: BinaryIO,
+        catalog: CatalogRequests | None = None,
+    ):
         self._in = stdin
         self._out = stdout
         self._docs: dict[str, str] = {}
         self._shutdown = False
+        self._catalog = catalog or CatalogRequests()
+        # one worker: catalog calls are serialised among themselves but never
+        # block the read loop, so diagnostics keep flowing during a slow query
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ffl-catalog")
+        self._write_lock = threading.Lock()
 
     # -- framing -----------------------------------------------------------
 
@@ -291,13 +407,29 @@ class LanguageServer:
             return None
 
     def _send(self, payload: dict[str, Any]) -> None:
-        body = json.dumps(payload).encode("utf-8")
-        self._out.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
-        self._out.write(body)
-        self._out.flush()
+        body = json.dumps(payload, default=str).encode("utf-8")
+        with self._write_lock:  # the catalog worker writes too
+            self._out.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
+            self._out.write(body)
+            self._out.flush()
 
     def _respond(self, request_id: Any, result: Any) -> None:
         self._send({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+    def _error(self, request_id: Any, code: int, message: str) -> None:
+        self._send(
+            {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+        )
+
+    def _catalog_request(self, request_id: Any, method: str, params: dict[str, Any]) -> None:
+        def work() -> None:
+            try:
+                self._respond(request_id, self._catalog.handle(method, params))
+            except Exception as e:  # noqa: BLE001 - every failure goes back to the editor
+                logger.debug("catalog request %s failed", method, exc_info=True)
+                self._error(request_id, CATALOG_ERROR, str(e) or type(e).__name__)
+
+        self._pool.submit(work)
 
     def _notify(self, method: str, params: Any) -> None:
         self._send({"jsonrpc": "2.0", "method": method, "params": params})
@@ -327,6 +459,8 @@ class LanguageServer:
                         "textDocumentSync": 1,
                         "completionProvider": {"triggerCharacters": ["."]},
                         "hoverProvider": True,
+                        # not standard LSP: the ffl/catalog* requests below
+                        "experimental": {"fflCatalog": list(CatalogRequests.METHODS)},
                     },
                     "serverInfo": {"name": "facetwork-ffl", "version": "1"},
                 },
@@ -339,6 +473,10 @@ class LanguageServer:
         if method == "shutdown":
             self._shutdown = True
             self._respond(request_id, None)
+            return
+
+        if method in CatalogRequests.METHODS:
+            self._catalog_request(request_id, method, params)
             return
 
         if method == "exit":

@@ -248,3 +248,102 @@ def test_exit_after_shutdown_is_a_clean_stop():
         )
         LanguageServer(stdin, io.BytesIO()).serve()
     assert caught.value.code == 0
+
+
+# ---------------------------------------------------------------------------
+# Catalog requests (ffl/catalog*)
+# ---------------------------------------------------------------------------
+
+
+class _FakeCatalog:
+    """Stands in for CatalogService; records what the server asked of it."""
+
+    def __init__(self):
+        self.saved = []
+
+    def list_all(self):
+        return [{"slug": "demo.a", "kind": "workflow"}, {"slug": "lib.b", "kind": "library"}]
+
+    def search(self, query, kind=None):
+        return [{"slug": "demo.a", "kind": "workflow", "query": query}]
+
+    def get(self, slug, version=None):
+        return None if slug == "missing" else {"slug": slug, "ffl_source": GOOD}
+
+    def save(self, slug, **kw):
+        from facetwork.catalog.service import SaveResult
+
+        self.saved.append((slug, kw))
+        if "broken" in kw["ffl_source"]:
+            return SaveResult(ok=False, slug=slug, error="parse error at line 1")
+        return SaveResult(ok=True, slug=slug, version=3)
+
+
+def _run_catalog(messages, factory):
+    from facetwork.lsp import CatalogRequests
+
+    stdin = io.BytesIO(b"".join(_frame(m) for m in messages))
+    stdout = io.BytesIO()
+    server = LanguageServer(stdin, stdout, catalog=CatalogRequests(factory))
+    server.serve()
+    server._pool.shutdown(wait=True)  # catalog replies come from a worker
+    out, raw = [], stdout.getvalue()
+    while b"Content-Length:" in raw:
+        header, _, rest = raw.partition(b"\r\n\r\n")
+        length = int(header.split(b"Content-Length:")[1].split(b"\r\n")[0])
+        out.append(json.loads(rest[:length]))
+        raw = rest[length:]
+    return {r["id"]: r for r in out if "id" in r}
+
+
+def _req(i, method, params):
+    return {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
+
+
+def test_catalog_requests_reach_the_catalog():
+    fake = _FakeCatalog()
+    r = _run_catalog(
+        [
+            _req(1, "ffl/catalogSearch", {}),
+            _req(2, "ffl/catalogSearch", {"kind": "library"}),
+            _req(3, "ffl/catalogSearch", {"query": "osm"}),
+            _req(4, "ffl/catalogGet", {"slug": "demo.a"}),
+            _req(5, "ffl/catalogSave", {"slug": "demo.a", "source": GOOD, "tags": ["x"]}),
+        ],
+        lambda: fake,
+    )
+    assert [x["slug"] for x in r[1]["result"]] == ["demo.a", "lib.b"]
+    assert [x["slug"] for x in r[2]["result"]] == ["lib.b"]
+    assert r[3]["result"][0]["query"] == "osm"
+    assert r[4]["result"]["ffl_source"] == GOOD
+    assert r[5]["result"]["version"] == 3
+    assert fake.saved[0][1]["tags"] == ["x"] and fake.saved[0][1]["author"] == "editor"
+
+
+def test_catalog_failures_are_errors_not_empty_results():
+    """An unreachable catalog must not look like an empty one."""
+
+    def down():
+        raise ConnectionError("no route to the database host")
+
+    r = _run_catalog([_req(1, "ffl/catalogSearch", {})], down)
+    assert "result" not in r[1]
+    assert "cannot reach the workflow catalog" in r[1]["error"]["message"]
+
+    fake = _FakeCatalog()
+    r = _run_catalog(
+        [
+            _req(1, "ffl/catalogGet", {"slug": "missing"}),
+            _req(2, "ffl/catalogSave", {"slug": "s", "source": "broken"}),
+            _req(3, "ffl/catalogGet", {}),
+        ],
+        lambda: fake,
+    )
+    assert "no catalog entry" in r[1]["error"]["message"]
+    assert "parse error" in r[2]["error"]["message"]
+    assert "needs a slug" in r[3]["error"]["message"]
+
+
+def test_initialize_advertises_the_catalog_methods():
+    r = _run_catalog([_req(1, "initialize", {})], _FakeCatalog)
+    assert "ffl/catalogSave" in r[1]["result"]["capabilities"]["experimental"]["fflCatalog"]
