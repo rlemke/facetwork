@@ -66,3 +66,7 @@ servers.local.json.disabled
 # Test site config (real host names/addresses for this deployment) -- never committed.
 # See tests/_site.py.
 tests/site.local.json
+
+# Personal files kept in the checkout, not part of Facetwork
+/output/
+/tools/
