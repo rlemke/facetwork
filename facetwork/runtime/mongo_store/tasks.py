@@ -515,7 +515,7 @@ class TaskMixin(_MixinBase):
             counts[name] = counts.get(name, 0) + 1
             c = float((d.get("requires") or {}).get("cpus") or 0.0)
             cpus.setdefault(name, {})[c] = cpus.setdefault(name, {}).get(c, 0) + 1
-        return {n: (k, max(cpus[n], key=cpus[n].get)) for n, k in counts.items()}
+        return {n: (k, max(cpus[n].items(), key=lambda kv: kv[1])[0]) for n, k in counts.items()}
 
     def live_host_cpus(self, facet: str, fresh_ms: int = 300_000) -> dict[str, float]:
         """Hosts with a live runner for ``facet`` -> advertised CPUs (0 if unknown)."""

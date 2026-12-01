@@ -75,7 +75,7 @@ class StepMixin(_MixinBase):
         if not ids:
             return {}
         out: dict[str, dict[str, int]] = {}
-        pipeline = [
+        pipeline: list[dict[str, Any]] = [
             {"$match": {"workflow_id": {"$in": ids}}},
             {"$group": {"_id": {"w": "$workflow_id", "s": "$state"}, "n": {"$sum": 1}}},
         ]

@@ -498,7 +498,7 @@ class MemoryStore(PersistenceAPI):
             c = float((t.requires or {}).get("cpus") or 0.0)
             per = cpus.setdefault(t.name, {})
             per[c] = per.get(c, 0) + 1
-        return {n: (k, max(cpus[n], key=cpus[n].get)) for n, k in counts.items()}
+        return {n: (k, max(cpus[n].items(), key=lambda kv: kv[1])[0]) for n, k in counts.items()}
 
     def live_host_cpus(self, facet: str, fresh_ms: int = 300_000) -> dict[str, float]:
         out: dict[str, float] = {}

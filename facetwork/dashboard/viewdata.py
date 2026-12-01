@@ -404,7 +404,9 @@ def _enrich_runners_with_progress(
         from facetwork.runtime.states import StepState
 
         try:
-            counts = store.count_steps_by_state([r.workflow_id for r in runners])
+            counts = store.count_steps_by_state(  # type: ignore[attr-defined]
+                [r.workflow_id for r in runners]
+            )
         except Exception:  # noqa: BLE001 - fall through to the per-run path
             counts = None
         if counts is not None:
