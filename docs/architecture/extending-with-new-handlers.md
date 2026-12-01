@@ -50,7 +50,21 @@ fw ffl scaffold osm.Filters.FilterGeoJSONByTagContains \
     --out scaffold/
 ```
 
-This writes four review stubs (it never edits a package or deploys anything):
+If the `event facet` is already declared in a file, read the signature from it
+instead of retyping it. Names, types and the doc comment's `@param`/`@return`
+text all come from the declaration, so the handler starts out agreeing with it:
+
+```bash
+fw ffl scaffold FilterGeoJSONByTagContains --from-ffl handlers/filters/ffl/filters.ffl --out scaffold/
+fw ffl scaffold FilterGeoJSONByTagContains --from-ffl handlers/filters/ffl/filters.ffl --lang java --out filter-agent/
+```
+
+`--lang java` / `--lang scala` write a Maven or sbt project on the polyglot
+agent SDK instead (handler, agent `main`, test, build file); see
+[multi-language-handlers.md](../guides/multi-language-handlers.md). Under
+`--out`, existing files are kept unless you pass `--force`.
+
+Without `--from-ffl` it writes four review stubs (it never edits a package or deploys anything):
 
 - `<Facet>.ffl` — the **`event facet` declaration** (the typed contract). Paste into the
   package's FFL inside the right `namespace`.

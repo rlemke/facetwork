@@ -88,6 +88,23 @@ poll loop. Pick your language's library, or implement the protocol directly from
 | Scala      | `agents/scala/fw-agent/`       | Lightweight; delegates resume to the Python RunnerService. |
 | any other  | `agents/protocol/` + `agents/templates/` | `constants.json` + a starter `CLAUDE.md` to build an agent from scratch. |
 
+### Start from a scaffold
+
+`fw ffl scaffold` writes a ready-to-build Java (Maven) or Scala (sbt) project
+from an `event facet` declaration you have already written:
+
+```bash
+fw ffl scaffold CountWords --from-ffl ffl/text.ffl --lang java --out count-words-agent/
+```
+
+You get a handler that already reads each param into a typed variable and
+lists the declared return fields (`RETURNS`), an agent `main` that polls the
+facet's task list, a JUnit/ScalaTest test (including a contract test that fails
+when the handler and the FFL disagree), `pom.xml` / `build.sbt`, and a
+`REVIEW.md` checklist. Existing files are never overwritten without `--force`.
+The build needs the SDK installed locally once: `mvn install` in
+`agents/java/fw-agent`, or `sbt publishLocal` in `agents/scala/fw-agent`.
+
 ### Java quickstart
 
 ```java

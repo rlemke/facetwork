@@ -19,6 +19,9 @@
         --params "input_path:String,tag_key:String,substring:String" \\
         --returns "result:OSMFilteredFeatures" --out scaffold/
 
+    # the same, read from the declaration you already wrote; Java or Scala too
+    python -m facetwork.scaffold Keep --from-ffl osm/filters.ffl --lang java --out keep-agent/
+
     # detect which event facets a composed workflow needs but the fleet lacks
     python -m facetwork.scaffold --detect-gaps --ffl wf.ffl --entry MyWorkflow \\
         --registered "osm.ops.CacheRegion,osm.viz.RenderMap"
@@ -39,6 +42,8 @@ from . import (
     scaffold_handler,
     scaffold_test,
 )
+from .ffl_source import FacetNotFound, spec_from_ffl
+from .jvm import jvm_files
 
 
 def _detect(args: argparse.Namespace) -> int:
@@ -74,26 +79,54 @@ def _detect(args: argparse.Namespace) -> int:
     return 0
 
 
-def _scaffold(args: argparse.Namespace) -> int:
-    spec = FacetSpec(
+def _spec(args: argparse.Namespace) -> FacetSpec:
+    if args.from_ffl:
+        if args.params or args.returns:
+            raise SystemExit("Error: --from-ffl reads the signature; drop --params/--returns")
+        spec = spec_from_ffl(args.from_ffl, args.facet)
+        if args.doc:
+            spec.doc = args.doc
+        return spec
+    return FacetSpec(
         qualified_name=args.facet,
         params=parse_pairs(args.params or ""),
         returns=parse_pairs(args.returns or ""),
         doc=args.doc or "",
     )
-    files = {
-        f"{spec.short_name}.ffl": scaffold_facet(spec),
-        f"{spec.module_stem}.py": scaffold_handler(spec),
-        f"test_{spec.module_stem}.py": scaffold_test(spec),
-        "REVIEW.md": review_checklist(spec),
-    }
+
+
+def _scaffold(args: argparse.Namespace) -> int:
+    try:
+        spec = _spec(args)
+    except FacetNotFound as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+    files: dict[str, str] = {}
+    if not args.from_ffl:  # with --from-ffl the declaration already exists
+        files[f"{spec.short_name}.ffl"] = scaffold_facet(spec)
+    if args.lang == "python":
+        files[f"{spec.module_stem}.py"] = scaffold_handler(spec)
+        files[f"test_{spec.module_stem}.py"] = scaffold_test(spec)
+    else:
+        files.update(jvm_files(spec, args.lang, args.package))
+    files["REVIEW.md"] = review_checklist(spec, args.lang)
     if args.out:
         out = Path(args.out)
-        out.mkdir(parents=True, exist_ok=True)
+        written, kept = [], []
         for name, content in files.items():
-            (out / name).write_text(content)
-        print(f"Scaffolded {spec.qualified_name} -> {out}/ ({', '.join(files)})")
-        print("These are review stubs — implement, review, register, then deploy (see REVIEW.md).")
+            target = out / name
+            if target.exists() and not args.force:
+                kept.append(name)  # never overwrite work a person has started
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+            written.append(name)
+        print(f"Scaffolded {spec.qualified_name} ({args.lang}) -> {out}/")
+        for name in written:
+            print(f"  wrote {name}")
+        for name in kept:
+            print(f"  kept  {name} (exists; --force to overwrite)")
+        print("These are review stubs: implement, review, register, then deploy (see REVIEW.md).")
     else:
         for name, content in files.items():
             print(f"\n===== {name} =====\n{content}")
@@ -107,6 +140,25 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--returns", default="", help='Comma list "field:Type,field2:Type2"')
     p.add_argument("--doc", default="", help="One-line description for the facet")
     p.add_argument("--out", default=None, help="Write stubs to this dir (else print)")
+    p.add_argument(
+        "--from-ffl",
+        action="append",
+        metavar="FILE",
+        help="Read the facet's signature from this FFL file (repeatable); "
+        "the facet may then be named by its short name",
+    )
+    p.add_argument(
+        "--lang",
+        choices=("python", "java", "scala"),
+        default="python",
+        help="Handler language (java/scala: a Maven/sbt project on the agent SDK)",
+    )
+    p.add_argument(
+        "--package", default=None, help="(java/scala) package; default from the namespace"
+    )
+    p.add_argument(
+        "--force", action="store_true", help="Overwrite files that already exist under --out"
+    )
     p.add_argument("--detect-gaps", action="store_true", help="List handler gaps for a workflow")
     p.add_argument("--ffl", default=None, help="(detect) FFL file with the composed workflow")
     p.add_argument("--also-ffl", action="append", help="(detect) extra FFL files to merge (deps)")
