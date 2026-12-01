@@ -9,6 +9,9 @@
       <li>errors and warnings as you type, each with its rule id and a link to the rule doc</li>
       <li>completion of facets with their signatures, and hover</li>
       <li>Build / Rebuild checks every .ffl file in the project (IntelliJ IDEA)</li>
+      <li><b>File &gt; New &gt; Facetwork Handler</b>: a form for an event facet that writes the
+          declaration and a Python, Java or Scala handler for it; on an existing event facet,
+          Alt+Enter offers the same handler</li>
       <li>an <b>FFL Catalog</b> tool window: search the workflow catalog, open a revision,
           save the current file as a new revision, publish, and run</li>
     </ul>
@@ -42,6 +45,11 @@
         <notificationGroup id="FFL" displayType="BALLOON"/>    </extensions>
 
     <actions>
+        <action id="com.facetwork.ffl.NewHandler" class="com.facetwork.ffl.NewHandlerAction"
+                text="Facetwork Handler..." description="Declare an event facet and generate its handler (Python, Java or Scala)">
+            <add-to-group group-id="NewGroup" anchor="last"/>
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
         <action id="com.facetwork.ffl.SaveToCatalog" class="com.facetwork.ffl.SaveToCatalogAction"
                 text="Save FFL to Catalog..." description="Save this .ffl file as a new catalog revision">
             <add-to-group group-id="ToolsMenu" anchor="last"/>

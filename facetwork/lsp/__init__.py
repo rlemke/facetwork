@@ -548,6 +548,72 @@ def write_scaffold(plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def new_event_facet(
+    params: dict[str, Any], source: str | None, path: Path | None, workspace: Workspace | None
+) -> dict[str, Any]:
+    """``ffl/newEventFacet``: render a declaration from a form and place it.
+
+    Nothing is written: the editor applies the returned insertion itself, so it
+    is one undoable edit in the document as the person sees it. The new source
+    is validated first, and problems inside the new declaration (an unknown
+    type, say) come back in ``problems`` instead of an insertion that
+    leaves the file broken.
+    """
+    from facetwork.scaffold.declare import EventFacetForm, plan_insertion
+
+    form = EventFacetForm.from_json(params)
+    plan = plan_insertion(source, form)
+    # New problems are the errors the new source has that the old one did not.
+    # Compared by message, not by line: some rules (an unknown type) report no
+    # location, so they would never fall inside the declaration's lines.
+    from collections import Counter
+
+    def errors(text: str | None) -> Counter[str]:
+        if not text:
+            return Counter()
+        return Counter(
+            d["message"]
+            for d in diagnostics_for(text, path, workspace)
+            if d.get("severity") == _ERROR
+        )
+
+    plan["problems"] = list((errors(plan["source"]) - errors(source)).elements())
+    plan["qualified_name"] = f"{form.namespace}.{form.name}"
+    return plan
+
+
+def type_choices(source: str, workspace: Workspace | None) -> dict[str, Any]:
+    """``ffl/types``: what the New Handler form can offer as types and namespaces."""
+    from facetwork.scaffold.declare import BUILTIN_TYPES, COST_TIERS, EFFECT_KINDS
+
+    parser = FFLParser()
+    schemas: set[str] = set()
+    here: list[str] = []
+    texts = [(source, True)]
+    if workspace is not None:
+        for f in workspace.files():
+            try:
+                texts.append((f.read_text(encoding="utf-8", errors="replace"), False))
+            except OSError:
+                continue
+    for text, is_here in texts:
+        try:
+            program = parser.parse(text)
+        except Exception:  # noqa: BLE001 - a broken file just contributes nothing
+            continue
+        for ns in program.namespaces:
+            if is_here:
+                here.append(ns.name)
+            schemas.update(f"{ns.name}.{s.name}" for s in ns.schemas)
+    return {
+        "builtins": list(BUILTIN_TYPES),
+        "schemas": sorted(schemas),
+        "namespaces": here,
+        "effects": list(EFFECT_KINDS),
+        "costs": list(COST_TIERS),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Catalog requests (ffl/catalog*)
 # ---------------------------------------------------------------------------
@@ -876,6 +942,7 @@ class LanguageServer:
                         "experimental": {
                             "fflCatalog": list(CatalogRequests.METHODS),
                             "fflCheckWorkspace": True,
+                            "fflNewEventFacet": True,
                         },
                     },
                     "serverInfo": {"name": "facetwork-ffl", "version": "1"},
@@ -893,6 +960,25 @@ class LanguageServer:
 
         if method == "ffl/checkWorkspace":
             self._respond(request_id, self._check_workspace())
+            return
+
+        if method == "ffl/types":
+            uri = params.get("uri", "")
+            self._respond(request_id, type_choices(self._source(uri), self._workspace))
+            return
+
+        if method == "ffl/newEventFacet":
+            from facetwork.scaffold.declare import DeclarationError
+
+            uri = params.get("uri", "")
+            path = _uri_path(uri)
+            source = self._docs.get(uri)
+            if source is None and path is not None and path.exists():
+                source = path.read_text(encoding="utf-8")
+            try:
+                self._respond(request_id, new_event_facet(params, source, path, self._workspace))
+            except DeclarationError as e:
+                self._error(request_id, -32602, str(e))
             return
 
         if method in CatalogRequests.METHODS:

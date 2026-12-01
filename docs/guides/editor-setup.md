@@ -45,6 +45,27 @@ comes from the client's `initializationOptions`: `{"scaffoldDir": "path"}`,
 either absolute or relative to the project root. The editor's unsaved text is
 what gets read, so the handler matches the declaration as you see it.
 
+**Starting from a form (IntelliJ).** *File > New > Facetwork Handler* (also
+under *Tools*, and on a folder or `.ffl` file in the Project view) opens a form
+with these fields:
+
+- the target `.ffl` file, which is created if it is missing;
+- the namespace, offered from the file's own;
+- the facet name and a description;
+- a parameter table and a return-field table, each row with a name, a type and
+  a description (the type list holds the built-ins, `[T]` arrays and every
+  schema in the project);
+- the handler language, or *None* for the declaration alone;
+- optional `Effect`, `Cost` and `Timeout`.
+
+On OK, the language server renders the declaration (`ffl/newEventFacet`), with
+the descriptions as `@param`/`@return` doc tags, and checks it against the
+file. A problem such as an unknown type, a duplicate name or a file that does
+not parse keeps the form open and shows the reason. Otherwise the declaration
+is inserted at the end of its namespace block (a new block if the file has
+none) as one undoable edit. The handler is then generated exactly as the code
+action does it. The form itself holds no generation logic.
+
 ## IntelliJ IDEA (and the other JetBrains IDEs)
 
 `editors/intellij-ffl/` is a plugin that puts everything in one install:

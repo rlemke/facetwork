@@ -562,3 +562,89 @@ def test_scaffold_dir_comes_from_initialization_options(tmp_path):
     _run(msgs)
     assert (out / "CountWords/python/count_words_handler.py").is_file()
     assert not (tmp_path / "scaffold").exists()
+
+
+# -- New Handler form (ffl/newEventFacet, ffl/types) --------------------------
+
+
+def _new_facet(tmp_path, form, text=_SCAF_SRC, open_doc=True):
+    ffl = tmp_path / "text.ffl"
+    if text is not None:
+        ffl.write_text(text)
+    uri = ffl.as_uri()
+    msgs = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"rootUri": tmp_path.as_uri(), "capabilities": {}},
+        }
+    ]
+    if open_doc and text is not None:
+        msgs.append(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {"textDocument": {"uri": uri, "text": text}},
+            }
+        )
+    msgs.append(
+        {"jsonrpc": "2.0", "id": 2, "method": "ffl/newEventFacet", "params": {"uri": uri, **form}}
+    )
+    msgs.append({"jsonrpc": "2.0", "id": 3, "method": "ffl/types", "params": {"uri": uri}})
+    replies = _run(msgs)
+    return next(r for r in replies if r.get("id") == 2), next(
+        r for r in replies if r.get("id") == 3
+    )
+
+
+_FORM = {
+    "namespace": "demo.Text",
+    "name": "Shout",
+    "doc": "Upper-case the text.",
+    "params": [{"name": "text", "type": "String", "doc": "what to shout"}],
+    "returns": [{"name": "loud", "type": "String"}],
+    "effect": "pure",
+}
+
+
+def test_new_event_facet_goes_inside_its_namespace_and_scaffolds_from_there(tmp_path):
+    reply, types = _new_facet(tmp_path, _FORM)
+    plan = reply["result"]
+    assert plan["problems"] == []
+    assert plan["qualified_name"] == "demo.Text.Shout"
+    src = plan["source"]
+    assert 'event facet Shout(text: String) => (loud: String) with Effect(kind = "pure")' in src
+    assert "@param text what to shout" in src
+    assert src.rstrip().endswith("}") and src.count("namespace demo.Text") == 1
+    # the line it reports is where the code action finds the new facet
+    from facetwork.lsp import event_facet_at
+
+    assert event_facet_at(src, plan["facet_line"])[0] == "demo.Text.Shout"
+    assert types["result"]["namespaces"] == ["demo.Text"]
+    assert "String" in types["result"]["builtins"]
+
+
+def test_new_event_facet_in_a_new_file(tmp_path):
+    reply, _ = _new_facet(tmp_path, _FORM, text=None)
+    assert reply["result"]["source"].startswith("namespace demo.Text {")
+
+
+def test_new_event_facet_reports_an_unknown_type_instead_of_inserting_it(tmp_path):
+    form = dict(_FORM, returns=[{"name": "loud", "type": "NoSuchSchema"}])
+    plan = _new_facet(tmp_path, form)[0]["result"]
+    assert plan["problems"], "an unknown type must come back as a problem"
+
+
+@pytest.mark.parametrize(
+    "bad, words",
+    [
+        ({"name": "CountWords"}, "already declares"),
+        ({"name": "bad name"}, "not a name"),
+        ({"params": [{"name": "a", "type": "Str ing"}]}, "invalid type"),
+        ({"effect": "sometimes"}, "effect must be"),
+    ],
+)
+def test_new_event_facet_rejects_a_bad_form_with_the_reason(tmp_path, bad, words):
+    reply, _ = _new_facet(tmp_path, dict(_FORM, **bad))
+    assert words in reply["error"]["message"]

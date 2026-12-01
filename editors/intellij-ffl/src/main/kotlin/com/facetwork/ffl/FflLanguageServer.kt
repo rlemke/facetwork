@@ -27,6 +27,14 @@ interface FflLanguageServer : LanguageServer {
     @JsonRequest("ffl/catalogRun")
     fun catalogRun(params: JsonObject): CompletableFuture<JsonElement>
 
+    /** Types and namespaces the New Handler form can offer (builtins, schemas, the file's namespaces). */
+    @JsonRequest("ffl/types")
+    fun types(params: JsonObject): CompletableFuture<JsonElement>
+
+    /** Render an event facet declaration from the form and say where it goes; writes nothing. */
+    @JsonRequest("ffl/newEventFacet")
+    fun newEventFacet(params: JsonObject): CompletableFuture<JsonElement>
+
     /** Every .ffl in the workspace with its diagnostics: {"files": [{"uri", "diagnostics"}]}. */
     @JsonRequest("ffl/checkWorkspace")
     fun checkWorkspace(params: JsonObject): CompletableFuture<JsonElement>

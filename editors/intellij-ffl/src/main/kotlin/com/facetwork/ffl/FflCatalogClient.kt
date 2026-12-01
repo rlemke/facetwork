@@ -4,6 +4,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.intellij.openapi.project.Project
 import com.redhat.devtools.lsp4ij.LanguageServerManager
+import org.eclipse.lsp4j.ExecuteCommandParams
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -52,6 +53,18 @@ class FflCatalogClient(private val project: Project) {
         }
 
     fun checkWorkspace(): CompletableFuture<JsonElement> = call { s -> s.checkWorkspace(JsonObject()) }
+
+    fun types(uri: String): CompletableFuture<JsonElement> = call { s -> s.types(obj("uri" to uri)) }
+
+    fun newEventFacet(params: JsonObject): CompletableFuture<JsonElement> = call { s -> s.newEventFacet(params) }
+
+    /** Runs the server's ffl.scaffoldHandler command (the same as the code action). */
+    fun scaffold(uri: String, line: Int, lang: String): CompletableFuture<Any?> =
+        server().thenCompose { s ->
+            s.workspaceService.executeCommand(
+                ExecuteCommandParams("ffl.scaffoldHandler", listOf(obj("uri" to uri, "line" to line, "lang" to lang))),
+            )
+        }.orTimeout(120, TimeUnit.SECONDS)
 
     companion object {
         fun obj(vararg kv: Pair<String, Any?>): JsonObject {
