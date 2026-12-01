@@ -26,4 +26,8 @@ interface FflLanguageServer : LanguageServer {
 
     @JsonRequest("ffl/catalogRun")
     fun catalogRun(params: JsonObject): CompletableFuture<JsonElement>
+
+    /** Every .ffl in the workspace with its diagnostics: {"files": [{"uri", "diagnostics"}]}. */
+    @JsonRequest("ffl/checkWorkspace")
+    fun checkWorkspace(params: JsonObject): CompletableFuture<JsonElement>
 }

@@ -51,6 +51,8 @@ class FflCatalogClient(private val project: Project) {
             s.catalogRun(p)
         }
 
+    fun checkWorkspace(): CompletableFuture<JsonElement> = call { s -> s.checkWorkspace(JsonObject()) }
+
     companion object {
         fun obj(vararg kv: Pair<String, Any?>): JsonObject {
             val o = JsonObject()

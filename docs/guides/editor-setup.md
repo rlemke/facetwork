@@ -17,6 +17,16 @@ so you met the 63 rules one round-trip at a time.
 | **Completion** | the facets, event facets and workflows the file declares, each with its full signature |
 | **Hover** | a facet's signature at any call site; on a line with a problem, the rule doc instead |
 
+**A file is checked with the files it depends on.** Each `use`d namespace (and
+each namespace named in a qualified call or type, like `osm.Roads.RoadFeatures`)
+is loaded from every file that declares it: the editor's own project first, then
+each domain checkout in `FWH_HANDLERS_ROOT` (default `~/fw_handlers`), then the
+built-in `fw.*` facets. Only problems in the file being edited are reported; a
+library's own problems show in that library's editor. Checked alone, a file that
+uses `osm.*` reported every such reference unknown (53 diagnostics on a clean
+fwh_osm_lz file); with its libraries, all 194 `.ffl` files in the 39 domain
+repos check clean, in at most 0.5 s each.
+
 Hover prefers the rule doc when the line has a diagnostic, on the assumption
 that if something is wrong here that is what you need — not the signature of
 whatever token happens to be under the cursor.
@@ -32,7 +42,13 @@ whatever token happens to be under the cursor.
 - an **FFL Catalog** tool window: search the workflow catalog (empty search =
   everything), open a revision in the editor, save the current `.ffl` file as a
   new revision (also *Tools > Save FFL to Catalog...*), publish, and run with
-  JSON inputs prefilled from the workflow's parameters.
+  JSON inputs prefilled from the workflow's parameters;
+- in IntelliJ IDEA, **Build / Rebuild check every `.ffl` file in the project**
+  and list the problems in the Build window like compiler errors (double-click
+  goes to the line); an error fails the build. Without this a build never looked
+  at FFL, so a deliberate error in a file passed a rebuild silently. If the
+  language server cannot be reached the check is a warning, so Java and Kotlin
+  still build.
 
 It needs IntelliJ 2024.2 or later (any edition) with LSP4IJ installed.
 
@@ -115,7 +131,11 @@ args = ["ffl", "lsp"]
 
 ## The catalog over the same connection
 
-Besides LSP, the server answers five requests of its own, which is how the
+Besides LSP, the server answers requests of its own. `ffl/checkWorkspace`
+(no params) returns every `.ffl` in the workspace with its diagnostics,
+`{"files": [{"uri", "diagnostics"}]}`, for an IDE's build step; open files are
+checked as they stand in the editor. It is advertised as
+`capabilities.experimental.fflCheckWorkspace`. The other five are how the
 IntelliJ catalog window reaches the workflow catalog without a second process
 or a server URL:
 
@@ -166,11 +186,11 @@ notification carrying `REF_UNDEFINED_STEP`.
 - **Whole-file sync.** FFL files are small and validation is fast, so the server
   re-validates the whole buffer on each change; there is no incremental parsing
   to get subtly wrong.
-- The server analyses **one file at a time**. A facet declared in another file
-  is not an error (it may be a library compiled separately), but if it closely
-  resembles a name in this file you get `REF_FACET_ASSUMED_EXTERNAL` — the
-  warning that catches a typo which would otherwise compile and fail at run time
-  with no handler.
+- A facet whose namespace no file in the search path declares is not an
+  error (it may be a library compiled separately), but if it closely resembles a
+  name in this file you get `REF_FACET_ASSUMED_EXTERNAL` — the warning that
+  catches a typo which would otherwise compile and fail at run time with no
+  handler.
 
 ## See also
 

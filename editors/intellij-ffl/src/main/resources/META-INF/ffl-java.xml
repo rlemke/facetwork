@@ -1,0 +1,7 @@
+<!-- Loaded only where the IDE has a Java build (IntelliJ IDEA): the FFL check
+     joins Build / Rebuild. Other IDEs still get everything else. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <compiler.task execute="AFTER" implementation="com.facetwork.ffl.FflCompileTask"/>
+    </extensions>
+</idea-plugin>

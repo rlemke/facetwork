@@ -8,6 +8,7 @@
       <li>syntax colouring (Python colouring inside <code>script { }</code> blocks)</li>
       <li>errors and warnings as you type, each with its rule id and a link to the rule doc</li>
       <li>completion of facets with their signatures, and hover</li>
+      <li>Build / Rebuild checks every .ffl file in the project (IntelliJ IDEA)</li>
       <li>an <b>FFL Catalog</b> tool window: search the workflow catalog, open a revision,
           save the current file as a new revision, publish, and run</li>
     </ul>
@@ -18,6 +19,7 @@
     <depends>com.intellij.modules.platform</depends>
     <depends>com.redhat.devtools.lsp4ij</depends>
     <depends>org.jetbrains.plugins.textmate</depends>
+    <depends optional="true" config-file="ffl-java.xml">com.intellij.modules.java</depends>
 
     <extensions defaultExtensionNs="com.redhat.devtools.lsp4ij">
         <server id="facetwork-ffl"

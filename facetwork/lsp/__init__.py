@@ -37,15 +37,17 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, BinaryIO
 
 from facetwork import parse
-from facetwork.parser import ParseError
+from facetwork.parser import FFLParser, ParseError
 from facetwork.validator import validate
 
 logger = logging.getLogger("facetwork.lsp")
@@ -63,23 +65,208 @@ _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 
 
 # ---------------------------------------------------------------------------
+# Workspace: the files a `use` refers to
+# ---------------------------------------------------------------------------
+
+# Directories never searched for FFL: build output and vendored trees (a
+# virtualenv can hold a second copy of every domain's FFL, which would shadow
+# the source being edited).
+_SKIP_DIRS = frozenset(
+    {
+        ".venv",
+        "venv",
+        "site-packages",
+        "build",
+        "dist",
+        ".eggs",
+        ".tox",
+        "__pycache__",
+        "node_modules",
+        ".git",
+        ".idea",
+        ".gradle",
+        "target",
+        "out",
+    }
+)
+_DOTTED = re.compile(r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
+_NS_DEF = re.compile(r"^\s*namespace\s+([\w.]+)", re.M)
+# How long a scan of the search roots is trusted before files are looked at again.
+_INDEX_TTL_S = 5.0
+
+
+def _uri_path(uri: str) -> Path | None:
+    """The local path of a ``file://`` URI, or None for anything else."""
+    from urllib.parse import unquote, urlparse
+
+    parsed = urlparse(uri)
+    if parsed.scheme != "file":
+        return None
+    return Path(unquote(parsed.path)).resolve()
+
+
+def ffl_files_under(root: Path) -> list[Path]:
+    """Every ``.ffl`` below *root*, pruning build output and vendored trees."""
+    out: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS and not d.endswith(".egg-info")]
+        out.extend(Path(dirpath, f) for f in filenames if f.endswith(".ffl"))
+    return sorted(out)
+
+
+def default_search_roots(workspace: list[Path]) -> list[Path]:
+    """Where ``use``d namespaces are looked for, in priority order.
+
+    The editor's own workspace first, so a namespace being edited wins over an
+    installed copy; then every domain checkout beside it (``FWH_HANDLERS_ROOT``,
+    default ``~/fw_handlers``), which is where ``fw install domain`` puts them
+    and where a domain's dependencies live (fwh_osm_lz uses fwh_osm's
+    namespaces); then the built-in ``fw.*`` facets that ship with facetwork.
+    """
+    roots: list[Path] = list(workspace)
+    handlers = Path(os.environ.get("FWH_HANDLERS_ROOT", str(Path.home() / "fw_handlers")))
+    if handlers.is_dir():
+        roots += sorted(p for p in handlers.iterdir() if p.is_dir() and p.name.startswith("fwh_"))
+    roots.append(Path(__file__).resolve().parent.parent / "ffl")
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for r in roots:
+        rr = r.resolve()
+        if rr not in seen and rr.is_dir():
+            seen.add(rr)
+            unique.append(rr)
+    return unique
+
+
+class Workspace:
+    """Maps namespace names to the files that define them.
+
+    The scan is a regex over the text, not a parse, so it
+    costs milliseconds across every domain checkout and can be redone often:
+    a namespace added in another file is seen within ``_INDEX_TTL_S``.
+    """
+
+    def __init__(self, roots: list[Path]):
+        self.roots = roots
+        self._index: dict[str, list[Path]] = {}
+        self._built = 0.0
+
+    def files_by_namespace(self) -> dict[str, list[Path]]:
+        """Namespace -> the files that declare it, from the first root that has any.
+
+        Taking only the first root with a namespace keeps a domain's checkout
+        from merging with a second copy elsewhere (the workspace being edited
+        wins over the sibling checkout of the same repo).
+        """
+        now = time.monotonic()
+        if not self._index or now - self._built > _INDEX_TTL_S:
+            index: dict[str, list[Path]] = {}
+            owner: dict[str, Path] = {}
+            for root in self.roots:
+                for f in ffl_files_under(root):
+                    try:
+                        text = f.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    for ns in set(_NS_DEF.findall(text)):
+                        if owner.setdefault(ns, root) == root:
+                            index.setdefault(ns, []).append(f.resolve())
+            self._index = index
+            self._built = now
+        return self._index
+
+    def files(self) -> list[Path]:
+        """The workspace's own ``.ffl`` files (not the libraries)."""
+        own: list[Path] = []
+        for root in self.roots[:1]:
+            own += ffl_files_under(root)
+        return own
+
+
+def _resolve(program: Any, path: Path, source: str, workspace: Workspace) -> Any:
+    """*program* with the files it depends on merged in from *workspace*.
+
+    Not ``DependencyResolver``, which loads ONE file per namespace and only for
+    namespaces not already defined. A namespace is often split across files
+    (fwh_osm declares ``osm.types`` in several), so this loads EVERY file that
+    defines a namespace the program uses or itself declares, to a fixpoint.
+    """
+    from facetwork.ast import Program
+    from facetwork.resolver import _collect_qualified_namespace_refs
+
+    by_ns = workspace.files_by_namespace()
+    me = path.resolve()
+    loaded: set[Path] = {me}
+    programs = [program]
+    texts = [source]
+    parser = FFLParser()
+    merged = program
+    for _ in range(20):
+        wanted: set[str] = set()
+        for ns in merged.namespaces:
+            wanted.add(ns.name)
+            wanted.update(u.name for u in ns.uses)
+        wanted.update(_collect_qualified_namespace_refs(merged) & by_ns.keys())
+        # Qualified TYPE names (``=> (f: osm.Roads.RoadFeatures)``) are not calls
+        # and need no ``use``, so neither of the above sees them: take every
+        # dotted name in the text whose prefix is a known namespace.
+        for text in texts:
+            for dotted in _DOTTED.findall(text):
+                parts = dotted.split(".")
+                for i in range(len(parts) - 1, 0, -1):
+                    if ".".join(parts[:i]) in by_ns:
+                        wanted.add(".".join(parts[:i]))
+                        break
+        texts = []
+        new = [f for ns in sorted(wanted) for f in by_ns.get(ns, []) if f not in loaded]
+        if not new:
+            break
+        for f in dict.fromkeys(new):
+            loaded.add(f)
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+                programs.append(parser.parse(text, filename=str(f), source_id=f"file://{f}"))
+                texts.append(text)
+            except (ParseError, OSError):
+                # A broken library is reported in its own editor; here it only
+                # means its names stay unknown.
+                logger.debug("skipping unparseable library %s", f, exc_info=True)
+        merged = Program.merge(programs)
+    return merged
+
+
+# ---------------------------------------------------------------------------
 # Analysis
 # ---------------------------------------------------------------------------
 
 
-def diagnostics_for(source: str) -> list[dict[str, Any]]:
+def diagnostics_for(
+    source: str, path: Path | None = None, workspace: Workspace | None = None
+) -> list[dict[str, Any]]:
     """Validate *source* and return LSP diagnostics.
 
     A parse error and a validation error are reported the same way, because to
     the person typing they are the same event: something is wrong on this line.
+
+    With a *path* and a *workspace*, the namespaces the file ``use``s are loaded
+    from the files that define them, as ``fw ffl compile --library`` would, and
+    only problems located in THIS file are reported. Without them the file is
+    checked alone, so every reference into another file is reported unknown.
     """
+    source_id = f"file://{path}" if path is not None else None
     try:
-        program = parse(source)
+        program = FFLParser().parse(source, filename=str(path or "<string>"), source_id=source_id)
     except ParseError as exc:
         return [_diagnostic(exc.line, exc.column, str(exc), _ERROR, "PARSE_ERROR", len(source))]
     except Exception as exc:  # noqa: BLE001 - a server must not die on bad input
         logger.debug("parse failed", exc_info=True)
         return [_diagnostic(1, 1, f"could not parse: {exc}", _ERROR, "PARSE_ERROR", len(source))]
+
+    if path is not None and workspace is not None:
+        try:
+            program = _resolve(program, path, source, workspace)
+        except Exception:  # noqa: BLE001 - a broken library must not hide this file's problems
+            logger.debug("resolve failed; checking the file alone", exc_info=True)
 
     try:
         result = validate(program)
@@ -87,11 +274,17 @@ def diagnostics_for(source: str) -> list[dict[str, Any]]:
         logger.debug("validate failed", exc_info=True)
         return []
 
+    def mine(item: Any) -> bool:
+        # A library's own problems belong to that file's editor, not this one.
+        return source_id is None or item.source_id in (None, source_id)
+
     out: list[dict[str, Any]] = []
-    for item, severity in ((e, _ERROR) for e in result.errors):
-        out.append(_from_validation(item, severity, source))
-    for item, severity in ((w, _WARNING) for w in result.warnings):
-        out.append(_from_validation(item, severity, source))
+    for item in result.errors:
+        if mine(item):
+            out.append(_from_validation(item, _ERROR, source))
+    for item in result.warnings:
+        if mine(item):
+            out.append(_from_validation(item, _WARNING, source))
     return out
 
 
@@ -371,6 +564,8 @@ class LanguageServer:
         self._out = stdout
         self._docs: dict[str, str] = {}
         self._shutdown = False
+        # Set from the client's workspace on `initialize`; None = check each file alone.
+        self._workspace: Workspace | None = None
         self._catalog = catalog or CatalogRequests()
         # one worker: catalog calls are serialised among themselves but never
         # block the read loop, so diagnostics keep flowing during a slow query
@@ -440,8 +635,37 @@ class LanguageServer:
         source = self._docs.get(uri, "")
         self._notify(
             "textDocument/publishDiagnostics",
-            {"uri": uri, "diagnostics": diagnostics_for(source)},
+            {"uri": uri, "diagnostics": self._diagnostics(uri, source)},
         )
+
+    def _diagnostics(self, uri: str, source: str) -> list[dict[str, Any]]:
+        path = _uri_path(uri)
+        if path is None or self._workspace is None:
+            return diagnostics_for(source)
+        return diagnostics_for(source, path, self._workspace)
+
+    def _check_workspace(self) -> dict[str, Any]:
+        """Every ``.ffl`` in the workspace with its problems (``ffl/checkWorkspace``).
+
+        For an IDE's build step, which wants the whole project at once rather
+        than whichever files happen to be open. An open file is checked as it
+        stands in the editor, unsaved edits included.
+        """
+        if self._workspace is None:
+            return {"files": []}
+        files = []
+        for f in self._workspace.files():
+            uri = f.resolve().as_uri()
+            source = self._docs.get(uri)
+            if source is None:
+                try:
+                    source = f.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+            files.append(
+                {"uri": uri, "diagnostics": diagnostics_for(source, f.resolve(), self._workspace)}
+            )
+        return {"files": files}
 
     def _handle(self, msg: dict[str, Any]) -> None:
         method = msg.get("method")
@@ -449,6 +673,20 @@ class LanguageServer:
         request_id = msg.get("id")
 
         if method == "initialize":
+            roots = [
+                p
+                for p in (
+                    _uri_path(f.get("uri", "")) for f in (params.get("workspaceFolders") or [])
+                )
+                if p is not None
+            ]
+            if not roots and params.get("rootUri"):
+                root = _uri_path(params["rootUri"])
+                roots = [root] if root is not None else []
+            if not roots and params.get("rootPath"):
+                roots = [Path(params["rootPath"])]
+            if roots:
+                self._workspace = Workspace(default_search_roots(roots))
             self._respond(
                 request_id,
                 {
@@ -460,7 +698,10 @@ class LanguageServer:
                         "completionProvider": {"triggerCharacters": ["."]},
                         "hoverProvider": True,
                         # not standard LSP: the ffl/catalog* requests below
-                        "experimental": {"fflCatalog": list(CatalogRequests.METHODS)},
+                        "experimental": {
+                            "fflCatalog": list(CatalogRequests.METHODS),
+                            "fflCheckWorkspace": True,
+                        },
                     },
                     "serverInfo": {"name": "facetwork-ffl", "version": "1"},
                 },
@@ -473,6 +714,10 @@ class LanguageServer:
         if method == "shutdown":
             self._shutdown = True
             self._respond(request_id, None)
+            return
+
+        if method == "ffl/checkWorkspace":
+            self._respond(request_id, self._check_workspace())
             return
 
         if method in CatalogRequests.METHODS:

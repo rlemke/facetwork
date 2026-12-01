@@ -23,6 +23,9 @@ dependencies {
         if (local != null) local(local) else intellijIdea(providers.gradleProperty("platformVersion"))
         plugin("com.redhat.devtools.lsp4ij", providers.gradleProperty("lsp4ijVersion").get())
         bundledPlugin("org.jetbrains.plugins.textmate")
+        // CompileTask (the FFL check in Build) lives in the Java plugin; the
+        // plugin.xml dependency on it is optional
+        bundledPlugin("com.intellij.java")
     }
     testImplementation("junit:junit:4.13.2")
 }

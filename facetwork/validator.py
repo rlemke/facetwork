@@ -86,6 +86,10 @@ class ValidationError:
     column: int | None = None
     docs_uri: str | None = None
     suggested_fix: str | None = None
+    # Which source the location is in, when several were compiled together (a
+    # file plus the libraries it `use`s). An editor reports only its own file's
+    # problems, so it needs to tell them apart; None when the node had no source.
+    source_id: str | None = None
 
     def __str__(self) -> str:
         location = ""
@@ -139,6 +143,7 @@ class ValidationResult:
                 column=column,
                 docs_uri=_docs_uri_for(rule_id),
                 suggested_fix=suggested_fix,
+                source_id=location.source_id if location else None,
             )
         )
 
@@ -162,6 +167,7 @@ class ValidationResult:
                 column=column,
                 docs_uri=_docs_uri_for(rule_id),
                 suggested_fix=suggested_fix,
+                source_id=location.source_id if location else None,
             )
         )
 

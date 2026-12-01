@@ -347,3 +347,82 @@ def test_catalog_failures_are_errors_not_empty_results():
 def test_initialize_advertises_the_catalog_methods():
     r = _run_catalog([_req(1, "initialize", {})], _FakeCatalog)
     assert "ffl/catalogSave" in r[1]["result"]["capabilities"]["experimental"]["fflCatalog"]
+
+
+# -- workspace: the files a `use` refers to ----------------------------------
+
+
+def _write_ws(tmp_path):
+    lib = tmp_path / "lib.ffl"
+    lib.write_text(
+        "namespace shared.types {\n"
+        "    schema Thing {\n        name: String\n    }\n"
+        "    event facet Make(name: String) => (thing: Thing)\n"
+        "}\n"
+    )
+    app = tmp_path / "app.ffl"
+    app.write_text(
+        "namespace app.flows {\n"
+        "    use shared.types\n"
+        "    workflow Go(name: String) => (thing: Thing) andThen {\n"
+        "        m = shared.types.Make(name = $.name)\n"
+        "        yield Go(thing = m.thing)\n"
+        "    }\n"
+        "}\n"
+    )
+    return lib, app
+
+
+def test_diagnostics_resolve_used_namespaces_from_the_workspace(tmp_path):
+    from facetwork.lsp import Workspace
+
+    _, app = _write_ws(tmp_path)
+    alone = diagnostics_for(app.read_text())
+    assert any(d.get("code") == "USE_UNKNOWN_NAMESPACE" for d in alone)
+    resolved = diagnostics_for(app.read_text(), app.resolve(), Workspace([tmp_path]))
+    assert resolved == []
+
+
+def test_workspace_diagnostics_still_report_this_files_errors(tmp_path):
+    from facetwork.lsp import Workspace
+
+    _, app = _write_ws(tmp_path)
+    bad = app.read_text().replace("shared.types.Make(", "shared.types.Mak(")
+    diags = diagnostics_for(bad, app.resolve(), Workspace([tmp_path]))
+    assert [d.get("code") for d in diags] == ["REF_UNKNOWN_FACET"]
+    assert diags[0]["range"]["start"]["line"] == 3
+
+
+def test_a_librarys_own_errors_stay_in_the_library(tmp_path):
+    from facetwork.lsp import Workspace
+
+    _, app = _write_ws(tmp_path)
+    # a second file of the same namespace, with an error of its own
+    (tmp_path / "lib2.ffl").write_text(
+        "namespace shared.types {\n"
+        "    workflow Broken(name: String) => (x: String) andThen {\n"
+        "        y = shared.types.Nope(name = $.name)\n"
+        "    }\n"
+        "}\n"
+    )
+    assert diagnostics_for(app.read_text(), app.resolve(), Workspace([tmp_path])) == []
+
+
+def test_check_workspace_request_lists_every_file(tmp_path):
+    _, app = _write_ws(tmp_path)
+    (tmp_path / "broken.ffl").write_text("namespace x {\n    facet (\n}\n")
+    out = _run(
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"rootUri": tmp_path.as_uri()},
+            },
+            {"jsonrpc": "2.0", "id": 2, "method": "ffl/checkWorkspace", "params": {}},
+        ]
+    )
+    reply = [m for m in out if m.get("id") == 2][0]["result"]
+    by_name = {f["uri"].rsplit("/", 1)[-1]: f["diagnostics"] for f in reply["files"]}
+    assert by_name["app.ffl"] == [] and by_name["lib.ffl"] == []
+    assert by_name["broken.ffl"][0]["code"] == "PARSE_ERROR"
