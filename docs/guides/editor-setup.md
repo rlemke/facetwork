@@ -45,6 +45,9 @@ comes from the client's `initializationOptions`: `{"scaffoldDir": "path"}`,
 either absolute or relative to the project root. The editor's unsaved text is
 what gets read, so the handler matches the declaration as you see it.
 
+The whole path, with the steps and states, is in
+[new-handlers.md](new-handlers.md).
+
 **Starting from a form (IntelliJ).** *File > New > Facetwork Handler* (also
 under *Tools*, and on a folder or `.ffl` file in the Project view) opens a form
 with these fields:
