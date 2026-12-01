@@ -16,6 +16,7 @@ so you met the 63 rules one round-trip at a time.
 | **Diagnostics** | every validator error and warning, inline, with its `rule_id` as the diagnostic code and a link to the rule doc |
 | **Completion** | the facets, event facets and workflows the file declares, each with its full signature |
 | **Hover** | a facet's signature at any call site; on a line with a problem, the rule doc instead |
+| **Generate handler** | on an `event facet` (Alt+Enter in IntelliJ, the light bulb in VS Code, `vim.lsp.buf.code_action()` in Neovim): a Python, Java or Scala handler scaffold for it |
 
 **A file is checked with the files it depends on.** Each `use`d namespace (and
 each namespace named in a qualified call or type, like `osm.Roads.RoadFeatures`)
@@ -30,6 +31,19 @@ repos check clean, in at most 0.5 s each.
 Hover prefers the rule doc when the line has a diagnostic, on the assumption
 that if something is wrong here that is what you need — not the signature of
 whatever token happens to be under the cursor.
+
+**Generating a handler.** Put the cursor anywhere on an `event facet`, from
+its doc comment to the end of its signature, and pick *Generate Python / Java /
+Scala handler for …*. The server writes what `fw ffl scaffold --from-ffl` would
+(see [extending-with-new-handlers.md](../architecture/extending-with-new-handlers.md))
+to `scaffold/<Facet>/<language>/` under the project root, then opens the handler.
+The stub already reads every parameter into a typed variable, and it lists the
+declared return fields with the doc comment's `@param`/`@return` text beside
+them. An existing file is never overwritten. Once every file for a language
+exists, that action shows as disabled with the reason. A different directory
+comes from the client's `initializationOptions`: `{"scaffoldDir": "path"}`,
+either absolute or relative to the project root. The editor's unsaved text is
+what gets read, so the handler matches the declaration as you see it.
 
 ## IntelliJ IDEA (and the other JetBrains IDEs)
 

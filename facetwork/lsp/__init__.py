@@ -18,8 +18,9 @@ The validator already produces everything an editor needs — a stable
 ``rule_id``, a ``docs_uri``, a message, a line and a column — but you only see
 any of it by running a command. That gap is most of what makes FFL hard to
 author: 63 rules, and you meet them one round-trip at a time. This surfaces the
-same diagnostics as you type, adds the facet signatures as completions, and puts
-the rule docs behind hover.
+same diagnostics as you type, adds the facet signatures as completions, puts
+the rule docs behind hover, and offers to generate a handler (Python, Java or
+Scala) for the ``event facet`` under the cursor.
 
 Run it::
 
@@ -443,6 +444,111 @@ def _rule_doc(rule_id: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# Handler scaffolds (code actions)
+# ---------------------------------------------------------------------------
+#
+# On an ``event facet`` the editor offers "Generate <language> handler". The
+# action is a command the SERVER runs (``workspace/executeCommand``): it writes
+# the same files as ``fw ffl scaffold --from-ffl``, never overwriting one, then
+# asks the editor to open the handler. Returning file-creating WorkspaceEdits
+# instead would leave it to each editor's support for resource operations,
+# which varies; writing on the server behaves the same everywhere.
+
+SCAFFOLD_COMMAND = "ffl.scaffoldHandler"
+SCAFFOLD_LANGS = (("python", "Python"), ("java", "Java"), ("scala", "Scala"))
+# Where scaffolds go, relative to the workspace root (initializationOptions.scaffoldDir).
+DEFAULT_SCAFFOLD_DIR = "scaffold"
+
+
+def event_facet_at(source: str, line: int) -> tuple[str, Any] | None:
+    """(qualified name, declaration) of the event facet covering 0-based *line*.
+
+    The declaration's span includes its doc comment, so the action is offered
+    anywhere from the ``/**`` to the end of the signature.
+    """
+    from facetwork.scaffold.ffl_source import event_facet_decls
+
+    try:
+        program = FFLParser().parse(source)
+    except Exception:  # noqa: BLE001 - half-typed source is the normal case here
+        return None
+    want = line + 1
+    for qn, decl in event_facet_decls(program):
+        loc = getattr(decl, "location", None)
+        if loc is None:
+            continue
+        end = loc.end_line or loc.line
+        if loc.end_column == 1 and end > loc.line:
+            end -= 1  # the span ends at the start of the next line
+        if loc.line <= want <= end:
+            return qn, decl
+    return None
+
+
+def scaffold_plan(source: str, line: int, out_root: Path, lang: str) -> dict[str, Any] | None:
+    """What a scaffold at *line* would write: target dir, new files, files kept."""
+    from facetwork.scaffold import handler_file, scaffold_files
+    from facetwork.scaffold.ffl_source import spec_from_decl
+
+    hit = event_facet_at(source, line)
+    if hit is None:
+        return None
+    spec = spec_from_decl(*hit)
+    target = out_root / spec.short_name / lang
+    files = scaffold_files(spec, lang, include_ffl=False)
+    return {
+        "facet": spec.qualified_name,
+        "short_name": spec.short_name,
+        "dir": target,
+        "new": {target / rel: text for rel, text in files.items() if not (target / rel).exists()},
+        "kept": [target / rel for rel in files if (target / rel).exists()],
+        "handler": target / handler_file(spec, lang),
+    }
+
+
+def handler_code_actions(source: str, uri: str, line: int, out_root: Path) -> list[dict[str, Any]]:
+    """The "Generate … handler" actions for the event facet at *line*, if any."""
+    actions: list[dict[str, Any]] = []
+    for lang, label in SCAFFOLD_LANGS:
+        plan = scaffold_plan(source, line, out_root, lang)
+        if plan is None:
+            return []
+        title = f"Generate {label} handler for {plan['short_name']}"
+        action: dict[str, Any] = {
+            "title": title,
+            "kind": "refactor",
+            "command": {
+                "title": title,
+                "command": SCAFFOLD_COMMAND,
+                "arguments": [{"uri": uri, "line": line, "lang": lang}],
+            },
+        }
+        if not plan["new"]:
+            action["disabled"] = {"reason": f"already generated in {plan['dir']}"}
+        actions.append(action)
+    return actions
+
+
+def write_scaffold(plan: dict[str, Any]) -> dict[str, Any]:
+    """Write the plan's new files; never touch one that exists."""
+    written: list[str] = []
+    for path, text in plan["new"].items():
+        if path.exists():  # appeared since the plan was made
+            plan["kept"].append(path)
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        written.append(str(path))
+    return {
+        "facet": plan["facet"],
+        "dir": str(plan["dir"]),
+        "written": written,
+        "kept": [str(p) for p in plan["kept"]],
+        "handler": plan["handler"].as_uri(),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Catalog requests (ffl/catalog*)
 # ---------------------------------------------------------------------------
 #
@@ -566,6 +672,10 @@ class LanguageServer:
         self._shutdown = False
         # Set from the client's workspace on `initialize`; None = check each file alone.
         self._workspace: Workspace | None = None
+        self._roots: list[Path] = []
+        self._scaffold_dir = DEFAULT_SCAFFOLD_DIR
+        self._can_show_document = False
+        self._next_request_id = 0
         self._catalog = catalog or CatalogRequests()
         # one worker: catalog calls are serialised among themselves but never
         # block the read loop, so diagnostics keep flowing during a slow query
@@ -629,6 +739,60 @@ class LanguageServer:
     def _notify(self, method: str, params: Any) -> None:
         self._send({"jsonrpc": "2.0", "method": method, "params": params})
 
+    def _request(self, method: str, params: Any) -> None:
+        """A request TO the client; its response is read and ignored."""
+        self._next_request_id += 1
+        self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": f"srv-{self._next_request_id}",
+                "method": method,
+                "params": params,
+            }
+        )
+
+    def _scaffold_root(self, uri: str) -> Path:
+        base = Path(self._scaffold_dir).expanduser()
+        if base.is_absolute():
+            return base
+        if self._roots:
+            return self._roots[0] / base
+        path = _uri_path(uri)
+        return (path.parent if path is not None else Path.cwd()) / base
+
+    def _source(self, uri: str) -> str:
+        if uri in self._docs:
+            return self._docs[uri]
+        path = _uri_path(uri)
+        try:
+            return path.read_text(encoding="utf-8") if path is not None else ""
+        except OSError:
+            return ""
+
+    def _run_scaffold(self, args: dict[str, Any]) -> dict[str, Any] | None:
+        uri = args.get("uri", "")
+        lang = args.get("lang", "python")
+        if lang not in dict(SCAFFOLD_LANGS):
+            raise ValueError(f"unknown handler language {lang!r}")
+        plan = scaffold_plan(
+            self._source(uri), int(args.get("line", 0)), self._scaffold_root(uri), lang
+        )
+        if plan is None:
+            self._notify(
+                "window/showMessage",
+                {"type": 2, "message": "No event facet at the cursor: nothing generated."},
+            )
+            return None
+        result = write_scaffold(plan)
+        n, kept = len(result["written"]), len(result["kept"])
+        message = f"{result['facet']}: wrote {n} file(s) to {result['dir']}"
+        if kept:
+            message += f", kept {kept} that already existed"
+        self._notify("window/showMessage", {"type": 3, "message": message})
+        if self._can_show_document and Path(_uri_path(result["handler"]) or "").exists():
+            self._request("window/showDocument", {"uri": result["handler"], "takeFocus": True})
+        return result
+
     # -- handlers ----------------------------------------------------------
 
     def _publish(self, uri: str) -> None:
@@ -672,6 +836,9 @@ class LanguageServer:
         params = msg.get("params") or {}
         request_id = msg.get("id")
 
+        if method is None:
+            return  # the client's response to a request of ours (showDocument)
+
         if method == "initialize":
             roots = [
                 p
@@ -686,7 +853,13 @@ class LanguageServer:
             if not roots and params.get("rootPath"):
                 roots = [Path(params["rootPath"])]
             if roots:
+                self._roots = roots
                 self._workspace = Workspace(default_search_roots(roots))
+            options = params.get("initializationOptions") or {}
+            if isinstance(options, dict) and options.get("scaffoldDir"):
+                self._scaffold_dir = str(options["scaffoldDir"])
+            window = (params.get("capabilities") or {}).get("window") or {}
+            self._can_show_document = bool((window.get("showDocument") or {}).get("support"))
             self._respond(
                 request_id,
                 {
@@ -697,6 +870,8 @@ class LanguageServer:
                         "textDocumentSync": 1,
                         "completionProvider": {"triggerCharacters": ["."]},
                         "hoverProvider": True,
+                        "codeActionProvider": {"codeActionKinds": ["refactor"]},
+                        "executeCommandProvider": {"commands": [SCAFFOLD_COMMAND]},
                         # not standard LSP: the ffl/catalog* requests below
                         "experimental": {
                             "fflCatalog": list(CatalogRequests.METHODS),
@@ -726,6 +901,19 @@ class LanguageServer:
 
         if method == "exit":
             raise SystemExit(0 if self._shutdown else 1)
+
+        if method == "workspace/executeCommand":
+            if params.get("command") != SCAFFOLD_COMMAND:
+                self._error(request_id, -32601, f"unknown command {params.get('command')}")
+                return
+            args = (params.get("arguments") or [{}])[0] or {}
+            try:
+                self._respond(request_id, self._run_scaffold(args))
+            except Exception as e:  # noqa: BLE001 - the reason goes back to the editor
+                logger.debug("scaffold failed", exc_info=True)
+                self._notify("window/showMessage", {"type": 1, "message": f"Scaffold failed: {e}"})
+                self._error(request_id, -32603, str(e) or type(e).__name__)
+            return
 
         doc = params.get("textDocument") or {}
         uri = doc.get("uri", "")
@@ -757,6 +945,14 @@ class LanguageServer:
 
         if method == "textDocument/completion":
             self._respond(request_id, facet_completions(self._docs.get(uri, "")))
+            return
+
+        if method == "textDocument/codeAction":
+            start = ((params.get("range") or {}).get("start") or {}).get("line", 0)
+            self._respond(
+                request_id,
+                handler_code_actions(self._source(uri), uri, start, self._scaffold_root(uri)),
+            )
             return
 
         if method == "textDocument/hover":

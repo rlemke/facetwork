@@ -292,3 +292,39 @@ reviewed code contribution, not a catalog-only change.
 
 {impl}
 """
+
+
+def scaffold_files(
+    spec: FacetSpec,
+    lang: str = "python",
+    package: str | None = None,
+    include_ffl: bool = True,
+) -> dict[str, str]:
+    """Relative path -> content: everything ``fw ffl scaffold`` writes for one facet.
+
+    ``include_ffl`` adds the ``event facet`` declaration; leave it out when the
+    signature was read from a declaration that already exists.
+    """
+    files: dict[str, str] = {}
+    if include_ffl:
+        files[f"{spec.short_name}.ffl"] = scaffold_facet(spec)
+    if lang == "python":
+        files[f"{spec.module_stem}.py"] = scaffold_handler(spec)
+        files[f"test_{spec.module_stem}.py"] = scaffold_test(spec)
+    else:
+        from .jvm import jvm_files
+
+        files.update(jvm_files(spec, lang, package))
+    files["REVIEW.md"] = review_checklist(spec, lang)
+    return files
+
+
+def handler_file(spec: FacetSpec, lang: str, package: str | None = None) -> str:
+    """The path (relative, as in :func:`scaffold_files`) of the handler itself."""
+    if lang == "python":
+        return f"{spec.module_stem}.py"
+    from .jvm import default_package
+
+    path = (package or default_package(spec)).replace(".", "/")
+    ext = "java" if lang == "java" else "scala"
+    return f"src/main/{ext}/{path}/{spec.short_name}Handler.{ext}"

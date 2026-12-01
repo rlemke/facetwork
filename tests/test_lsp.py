@@ -426,3 +426,139 @@ def test_check_workspace_request_lists_every_file(tmp_path):
     by_name = {f["uri"].rsplit("/", 1)[-1]: f["diagnostics"] for f in reply["files"]}
     assert by_name["app.ffl"] == [] and by_name["lib.ffl"] == []
     assert by_name["broken.ffl"][0]["code"] == "PARSE_ERROR"
+
+
+# -- handler scaffolds (code actions) ----------------------------------------
+
+_SCAF_SRC = """namespace demo.Text {
+    /**
+     * Count the words.
+     * @param path Where the document is
+     */
+    event facet CountWords(path: String, top: Int) => (n: Long)
+
+    facet Plain(a: String)
+}
+"""
+
+
+def _scaffold_session(tmp_path, *, line, lang="java", show=True, extra=None):
+    ffl = tmp_path / "text.ffl"
+    ffl.write_text(_SCAF_SRC)
+    uri = ffl.as_uri()
+    caps = {"window": {"showDocument": {"support": True}}} if show else {}
+    msgs = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"rootUri": tmp_path.as_uri(), "capabilities": caps},
+        },
+        {
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text": _SCAF_SRC}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/codeAction",
+            "params": {
+                "textDocument": {"uri": uri},
+                "range": {
+                    "start": {"line": line, "character": 0},
+                    "end": {"line": line, "character": 0},
+                },
+                "context": {"diagnostics": []},
+            },
+        },
+    ]
+    return uri, msgs + (extra(uri) if extra else [])
+
+
+def test_initialize_advertises_code_actions_and_the_scaffold_command():
+    caps = _run([{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}])[0]["result"][
+        "capabilities"
+    ]
+    assert caps["codeActionProvider"] == {"codeActionKinds": ["refactor"]}
+    assert caps["executeCommandProvider"]["commands"] == ["ffl.scaffoldHandler"]
+
+
+@pytest.mark.parametrize("line", [1, 3, 5])  # the doc comment, its @param, the signature
+def test_an_event_facet_offers_a_handler_in_each_language(tmp_path, line):
+    _, msgs = _scaffold_session(tmp_path, line=line)
+    actions = next(r for r in _run(msgs) if r.get("id") == 2)["result"]
+    assert [a["title"] for a in actions] == [
+        "Generate Python handler for CountWords",
+        "Generate Java handler for CountWords",
+        "Generate Scala handler for CountWords",
+    ]
+    assert actions[1]["command"]["arguments"][0]["lang"] == "java"
+    assert not any("disabled" in a for a in actions)
+
+
+@pytest.mark.parametrize("line", [0, 7])  # the namespace line; a plain facet
+def test_elsewhere_there_is_nothing_to_generate(tmp_path, line):
+    _, msgs = _scaffold_session(tmp_path, line=line)
+    assert next(r for r in _run(msgs) if r.get("id") == 2)["result"] == []
+
+
+def _execute(lang):
+    return lambda uri: [
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "workspace/executeCommand",
+            "params": {
+                "command": "ffl.scaffoldHandler",
+                "arguments": [{"uri": uri, "line": 5, "lang": lang}],
+            },
+        },
+        # the editor's reply to showDocument must not be mistaken for a request
+        {"jsonrpc": "2.0", "id": "srv-1", "result": {"success": True}},
+    ]
+
+
+def test_the_command_writes_the_scaffold_and_opens_the_handler(tmp_path):
+    _, msgs = _scaffold_session(tmp_path, line=5, extra=_execute("java"))
+    replies = _run(msgs)
+    result = next(r for r in replies if r.get("id") == 3)["result"]
+    handler = tmp_path / "scaffold/CountWords/java/src/main/java/demo/text/CountWordsHandler.java"
+    assert handler.is_file()
+    assert 'int top = ((Number) params.get("top")).intValue();' in handler.read_text()
+    assert result["handler"] == handler.as_uri()
+    assert (tmp_path / "scaffold/CountWords/java/pom.xml").is_file()
+    shown = [r for r in replies if r.get("method") == "window/showDocument"]
+    assert shown and shown[0]["params"]["uri"] == handler.as_uri()
+    assert any(r.get("method") == "window/showMessage" for r in replies)
+    # nothing answered the client's own response
+    assert len([r for r in replies if r.get("id") == "srv-1"]) == 1
+
+
+def test_the_command_never_overwrites_and_the_action_then_says_why(tmp_path):
+    handler = tmp_path / "scaffold/CountWords/python/count_words_handler.py"
+    handler.parent.mkdir(parents=True)
+    handler.write_text("# my work")
+    _, msgs = _scaffold_session(tmp_path, line=5, extra=_execute("python"))
+    replies = _run(msgs)
+    assert handler.read_text() == "# my work"
+    result = next(r for r in replies if r.get("id") == 3)["result"]
+    assert str(handler) in result["kept"]
+    # all python files now exist, so a fresh code action is disabled with a reason
+    _, msgs2 = _scaffold_session(tmp_path, line=5)
+    actions = next(r for r in _run(msgs2) if r.get("id") == 2)["result"]
+    assert "already generated" in actions[0]["disabled"]["reason"]
+    assert "disabled" not in actions[1]
+
+
+def test_scaffold_dir_comes_from_initialization_options(tmp_path):
+    out = tmp_path / "elsewhere"
+
+    def extra(uri):
+        return _execute("python")(uri)
+
+    _, msgs = _scaffold_session(tmp_path, line=5, extra=extra)
+    msgs[0]["params"]["initializationOptions"] = {"scaffoldDir": str(out)}
+    _run(msgs)
+    assert (out / "CountWords/python/count_words_handler.py").is_file()
+    assert not (tmp_path / "scaffold").exists()

@@ -51,6 +51,26 @@ def _iter_decls(program: object):
             yield f"{ns.name}.{decl.sig.name}", decl, False
 
 
+def event_facet_decls(program: object) -> list[tuple[str, object]]:
+    """(qualified name, declaration) for every ``event facet`` in *program*."""
+    return [(qn, decl) for qn, decl, is_event in _iter_decls(program) if is_event]
+
+
+def spec_from_decl(qualified_name: str, decl: object) -> FacetSpec:
+    """A :class:`FacetSpec` from an ``EventFacetDecl`` already parsed."""
+    sig = decl.sig  # type: ignore[attr-defined]
+    doc = getattr(decl, "doc", None)
+    returns = [(p.name, _type_name(p.type)) for p in (sig.returns.params if sig.returns else [])]
+    return FacetSpec(
+        qualified_name=qualified_name,
+        params=[(p.name, _type_name(p.type)) for p in sig.params],
+        returns=returns,
+        doc=(doc.description.strip() if doc and doc.description else ""),
+        param_docs={d.name: d.description for d in (doc.params if doc else [])},
+        return_docs={d.name: d.description for d in (doc.returns if doc else [])},
+    )
+
+
 def spec_from_ffl(paths: list[str | Path], facet: str) -> FacetSpec:
     """Build a :class:`FacetSpec` from the ``event facet`` named ``facet``.
 
@@ -76,14 +96,4 @@ def spec_from_ffl(paths: list[str | Path], facet: str) -> FacetSpec:
         raise FacetNotFound(
             f"{qn} is a plain facet, not an event facet: only an event facet has a handler"
         )
-    sig = decl.sig
-    doc = decl.doc
-    returns = [(p.name, _type_name(p.type)) for p in (sig.returns.params if sig.returns else [])]
-    return FacetSpec(
-        qualified_name=qn,
-        params=[(p.name, _type_name(p.type)) for p in sig.params],
-        returns=returns,
-        doc=(doc.description.strip() if doc and doc.description else ""),
-        param_docs={d.name: d.description for d in (doc.params if doc else [])},
-        return_docs={d.name: d.description for d in (doc.returns if doc else [])},
-    )
+    return spec_from_decl(qn, decl)

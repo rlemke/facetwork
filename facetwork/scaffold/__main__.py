@@ -37,13 +37,9 @@ from . import (
     FacetSpec,
     detect_missing_facets,
     parse_pairs,
-    review_checklist,
-    scaffold_facet,
-    scaffold_handler,
-    scaffold_test,
+    scaffold_files,
 )
 from .ffl_source import FacetNotFound, spec_from_ffl
-from .jvm import jvm_files
 
 
 def _detect(args: argparse.Namespace) -> int:
@@ -101,15 +97,7 @@ def _scaffold(args: argparse.Namespace) -> int:
     except FacetNotFound as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
-    files: dict[str, str] = {}
-    if not args.from_ffl:  # with --from-ffl the declaration already exists
-        files[f"{spec.short_name}.ffl"] = scaffold_facet(spec)
-    if args.lang == "python":
-        files[f"{spec.module_stem}.py"] = scaffold_handler(spec)
-        files[f"test_{spec.module_stem}.py"] = scaffold_test(spec)
-    else:
-        files.update(jvm_files(spec, args.lang, args.package))
-    files["REVIEW.md"] = review_checklist(spec, args.lang)
+    files = scaffold_files(spec, args.lang, args.package, include_ffl=not args.from_ffl)
     if args.out:
         out = Path(args.out)
         written, kept = [], []
