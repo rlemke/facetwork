@@ -52,6 +52,16 @@ whatever token happens to be under the cursor.
 
 It needs IntelliJ 2024.2 or later (any edition) with LSP4IJ installed.
 
+**Install a released build.** Each `intellij-ffl-v*` tag publishes the plugin
+zip on the repository's [releases page](https://github.com/rlemke/facetwork/releases)
+(built by `.github/workflows/intellij-ffl.yml`): download
+`intellij-ffl-<version>.zip`, then *Settings > Plugins > ⚙ > Install Plugin
+from Disk...*. To release a new version, raise `pluginVersion` in
+`editors/intellij-ffl/gradle.properties` and push the matching tag
+(`git tag intellij-ffl-v0.2.0 && git push origin intellij-ffl-v0.2.0`).
+
+**Or build it yourself:**
+
 ```bash
 cd editors/intellij-ffl
 ./gradlew buildPlugin            # -> build/distributions/intellij-ffl-<version>.zip

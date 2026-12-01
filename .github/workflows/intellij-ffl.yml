@@ -1,0 +1,57 @@
+# Builds the IntelliJ FFL plugin. Pushing a tag intellij-ffl-vX.Y.Z (X.Y.Z =
+# pluginVersion in editors/intellij-ffl/gradle.properties) publishes the zip
+# as a GitHub release, so the plugin installs without building it.
+name: IntelliJ FFL plugin
+
+on:
+  push:
+    tags: ["intellij-ffl-v*"]
+  pull_request:
+    paths: ["editors/intellij-ffl/**", "editors/vscode-ffl/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/intellij-ffl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check the tag matches pluginVersion
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          want="${GITHUB_REF_NAME#intellij-ffl-v}"
+          have="$(sed -n 's/^pluginVersion *= *//p' gradle.properties)"
+          [ "$want" = "$have" ] || { echo "tag says $want, gradle.properties says $have"; exit 1; }
+      - name: Build
+        run: ./gradlew buildPlugin --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intellij-ffl
+          path: editors/intellij-ffl/build/distributions/*.zip
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#intellij-ffl-v}"
+          cat > notes.md <<EOF
+          The FFL plugin for IntelliJ IDEA and the other JetBrains IDEs (2024.2 or later).
+
+          1. Install [LSP4IJ](https://plugins.jetbrains.com/plugin/23257-lsp4ij) from the Marketplace.
+          2. Download \`intellij-ffl-$v.zip\` below, then *Settings > Plugins > ⚙ > Install Plugin from Disk...*.
+          3. The plugin runs the language server \`fw ffl lsp\` from a facetwork checkout. If the IDE cannot find \`fw\`, set the full path under *Settings > Tools > FFL*.
+
+          Setup and features: [docs/guides/editor-setup.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/guides/editor-setup.md).
+          EOF
+          gh release create "$GITHUB_REF_NAME" build/distributions/intellij-ffl-$v.zip \
+            --title "IntelliJ FFL plugin $v" --notes-file notes.md --latest=false
