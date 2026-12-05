@@ -49,7 +49,7 @@ jobs:
 
           1. Install [LSP4IJ](https://plugins.jetbrains.com/plugin/23257-lsp4ij) from the Marketplace.
           2. Download \`intellij-ffl-$v.zip\` below, then *Settings > Plugins > ⚙ > Install Plugin from Disk...*.
-          3. The plugin runs the language server \`fw ffl lsp\` from a facetwork checkout. If the IDE cannot find \`fw\`, set the full path under *Settings > Tools > FFL*.
+          3. The plugin runs the language server \`fw ffl lsp\` from a facetwork checkout. If the IDE cannot find \`fw\`, set the full path under *Settings > Languages & Frameworks > FFL*.
 
           Setup and features: [docs/guides/editor-setup.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/guides/editor-setup.md).
           EOF

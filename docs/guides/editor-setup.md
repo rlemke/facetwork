@@ -106,7 +106,7 @@ cd editors/intellij-ffl
 ```
 
 Then *Settings > Plugins > ⚙ > Install Plugin from Disk...* and pick the zip.
-Under *Settings > Tools > FFL*, set the server command if the IDE cannot find
+Under *Settings > Languages & Frameworks > FFL*, set the server command if the IDE cannot find
 `fw` on its own: an IDE started from the Dock does not have a terminal's
 `PATH`, so give the full path to the repository's `fw` (`/path/to/facetwork/fw
 ffl lsp`). The catalog uses the database the server's environment points at

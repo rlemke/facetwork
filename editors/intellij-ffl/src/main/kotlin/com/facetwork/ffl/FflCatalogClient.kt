@@ -21,7 +21,7 @@ class FflCatalogClient(private val project: Project) {
             if (item == null) {
                 CompletableFuture.failedFuture(
                     IllegalStateException(
-                        "the FFL language server did not start; check Settings > Tools > FFL " +
+                        "the FFL language server did not start; check Settings > Languages & Frameworks > FFL " +
                             "and the LSP console (View > Tool Windows > Language Servers)",
                     ),
                 )

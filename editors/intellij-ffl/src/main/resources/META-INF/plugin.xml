@@ -16,7 +16,7 @@
           save the current file as a new revision, publish, and run</li>
     </ul>
     Everything goes through <code>fw ffl lsp</code>, the language server in the facetwork
-    repository; set its command under Settings &gt; Tools &gt; FFL.
+    repository; set its command under Settings &gt; Languages &amp; Frameworks &gt; FFL.
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
@@ -38,7 +38,7 @@
     <extensions defaultExtensionNs="com.intellij">
         <textmate.bundleProvider implementation="com.facetwork.ffl.FflTextMateBundleProvider"/>
         <applicationService serviceImplementation="com.facetwork.ffl.FflSettings"/>
-        <applicationConfigurable parentId="tools" instance="com.facetwork.ffl.FflConfigurable"
+        <applicationConfigurable parentId="language" instance="com.facetwork.ffl.FflConfigurable"
                                  id="com.facetwork.ffl.settings" displayName="FFL"/>
         <toolWindow id="FFL Catalog" anchor="right" icon="AllIcons.Nodes.DataTables"
                     factoryClass="com.facetwork.ffl.FflCatalogToolWindowFactory"/>

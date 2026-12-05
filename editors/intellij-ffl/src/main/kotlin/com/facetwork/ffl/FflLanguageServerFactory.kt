@@ -10,7 +10,7 @@ import org.eclipse.lsp4j.services.LanguageServer
 
 const val SERVER_ID = "facetwork-ffl"
 
-/** Starts `fw ffl lsp` (or the command in Settings > Tools > FFL). */
+/** Starts `fw ffl lsp` (or the command in Settings > Languages & Frameworks > FFL). */
 class FflLanguageServerFactory : LanguageServerFactory {
     override fun createConnectionProvider(project: Project): StreamConnectionProvider {
         val argv = FflSettings.getInstance().commandLine()
