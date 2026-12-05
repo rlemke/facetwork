@@ -23,6 +23,7 @@ import asyncio
 import importlib
 import importlib.util
 import inspect
+import json
 import logging
 import os
 import threading
@@ -153,7 +154,46 @@ def _probe_core_stack() -> str:
     return ""
 
 
-def registration_env_missing(metadata: dict | None) -> list[str]:
+_UNREADABLE_METADATA = "<unreadable registration metadata>"
+_warned_metadata: set[str] = set()
+
+
+def _warn_metadata_once(metadata: object, why: str) -> None:
+    key = repr(metadata)[:200]
+    if key not in _warned_metadata:
+        _warned_metadata.add(key)
+        logger.warning("Handler registration metadata %s: %s", why, key)
+
+
+def _requires_env(metadata: object) -> list[str] | None:
+    """The ``requires_env`` entries of ``metadata``, or None if it cannot be read.
+
+    Metadata is stored as written, so it is not always a dict: a registration
+    saved as the JSON TEXT ``'{}'`` crash-looped every runner on the image
+    (``'str' object has no attribute 'get'``). JSON text is decoded; anything
+    else that is not a mapping is unreadable.
+    """
+    if metadata is None:
+        return []
+    if isinstance(metadata, (str, bytes)):
+        try:
+            metadata = json.loads(metadata) if metadata.strip() else {}
+        except ValueError:
+            _warn_metadata_once(metadata, "is text that is not JSON")
+            return None
+    if not isinstance(metadata, dict):
+        _warn_metadata_once(metadata, f"is a {type(metadata).__name__}, not a mapping")
+        return None
+    entries = metadata.get("requires_env") or []
+    if isinstance(entries, str):
+        return [entries]
+    if not isinstance(entries, (list, tuple)):
+        _warn_metadata_once(metadata, "has a requires_env that is not a list")
+        return None
+    return [str(e) for e in entries]
+
+
+def registration_env_missing(metadata: dict | str | None) -> list[str]:
     """Environment a registration declares it needs and this process lacks.
 
     ``metadata["requires_env"]`` lists variable names; an entry may offer
@@ -166,10 +206,17 @@ def registration_env_missing(metadata: dict | None) -> list[str]:
     and released by token-less hosts five times and dead-lettered before the
     credentialed host ever saw it. Not advertising the facet is the only fix
     that does not spend the retry budget.
+
+    Metadata that cannot be read (not a mapping, not JSON text) reports
+    ``<unreadable registration metadata>`` as missing: the runner skips that
+    one facet, with a warning, instead of guessing it needs nothing or crashing.
     """
+    entries = _requires_env(metadata)
+    if entries is None:
+        return [_UNREADABLE_METADATA]
     missing = []
-    for entry in (metadata or {}).get("requires_env") or []:
-        alts = [a.strip() for a in str(entry).split("|") if a.strip()]
+    for entry in entries:
+        alts = [a.strip() for a in entry.split("|") if a.strip()]
         if alts and not any(os.environ.get(a) for a in alts):
             missing.append(str(entry))
     return missing

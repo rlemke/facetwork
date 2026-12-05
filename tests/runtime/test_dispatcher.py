@@ -283,6 +283,26 @@ class TestRegistryDispatcher:
         assert registration_env_missing({}) == []
         assert registration_env_missing(None) == []
 
+    def test_registration_env_missing_reads_json_text(self, monkeypatch):
+        """Metadata stored as JSON text must not crash the runner (it crash-looped osm-lz)."""
+        monkeypatch.delenv("TEST_FW_ABSENT", raising=False)
+        assert registration_env_missing("{}") == []
+        assert registration_env_missing("") == []
+        assert registration_env_missing('{"requires_env": ["TEST_FW_ABSENT"]}') == [
+            "TEST_FW_ABSENT"
+        ]
+
+    def test_registration_env_missing_single_string_entry(self, monkeypatch):
+        monkeypatch.delenv("TEST_FW_ABSENT", raising=False)
+        monkeypatch.setenv("TEST_FW_SET", "x")
+        assert registration_env_missing({"requires_env": "TEST_FW_ABSENT"}) == ["TEST_FW_ABSENT"]
+        assert registration_env_missing({"requires_env": "TEST_FW_ABSENT|TEST_FW_SET"}) == []
+
+    def test_registration_env_missing_unreadable_skips_facet(self):
+        """Unreadable metadata keeps that one facet off this runner instead of crashing."""
+        for bad in ("not json", ["a"], 42, {"requires_env": 5}):
+            assert registration_env_missing(bad) == ["<unreadable registration metadata>"]
+
     def test_preload_verify_drops_unloadable_registrations(self, store, handler_file):
         """preload(verify=True) keeps only registrations whose module is importable here."""
         store.save_handler_registration(
