@@ -187,6 +187,14 @@ retry budget on an answer that will not change. Choices beyond §2:
   `StatementBlocksContinue` no longer counts an errored iteration whose
   foreach block COMPLETED: that block already judged it. Without `partial` a
   foreach never completes with an errored iteration, so nothing else changes.
+- *Finishing the run.* Found in the first live test: the run stayed `running`
+  with every step terminal, because the runner's all-tasks-terminal guard did
+  not count `dead_letter` as terminal (the periodic finalisation pass did, so
+  it would have finished after ~15 min). A run that completes with a
+  dead-lettered task is new with `partial` (before, only `catch` produced
+  one). Fixed by counting dead letters as terminal, and by finishing the run
+  after a dead-lettered task is saved, since the workflow can complete before
+  that save lands.
 - *Visibility.* The foreach block gets a WARNING step-log entry ("finished with
   N of M iteration(s) missing …") and the runner logs the same with the block
   and workflow ids. The failed steps stay errored, so the run page shows them.

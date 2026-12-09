@@ -1355,6 +1355,10 @@ class RunnerService(BaseRunner):
                 exc,
             )
             self._safe_save_task(task)
+            # fail_step above may have COMPLETED the workflow (`foreach … partial`,
+            # `catch`) while this task was still running, so the all-tasks-
+            # terminal guard declined. Now that the task is terminal, finish it.
+            self._finish_runner_if_root_terminal(task.workflow_id)
 
         except Exception as exc:
             # Preserve the original error message across retry attempts —
@@ -1389,6 +1393,10 @@ class RunnerService(BaseRunner):
                 )
 
             self._safe_save_task(task)
+            if task.state == TaskState.DEAD_LETTER:
+                # Same as the PERMANENT branch: the step failed before the task
+                # was saved terminal.
+                self._finish_runner_if_root_terminal(task.workflow_id)
             self._update_handled_stats(task.name, handled=False)
             self._circuit_breakers.record_failure(task.name)
 

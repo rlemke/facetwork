@@ -1378,8 +1378,22 @@ class BaseRunner:
     # =========================================================================
 
     def _has_non_terminal_tasks(self, workflow_id: str) -> bool:
-        """Whether a workflow has any task not in a terminal state."""
-        terminal = {TaskState.COMPLETED, TaskState.FAILED, TaskState.IGNORED, TaskState.CANCELED}
+        """Whether a workflow has any task not in a terminal state.
+
+        DEAD_LETTER is terminal: its retries are exhausted and it runs again
+        only if someone re-enqueues it. Leaving it out meant a workflow that
+        COMPLETES with a dead-lettered task (a `catch`-handled failure, an
+        iteration recorded by `foreach … partial`) was refused here on every
+        attempt and read "running" until the periodic finalisation pass, which
+        already counts dead letters as terminal (finalize_terminal_runners).
+        """
+        terminal = {
+            TaskState.COMPLETED,
+            TaskState.FAILED,
+            TaskState.IGNORED,
+            TaskState.CANCELED,
+            TaskState.DEAD_LETTER,
+        }
         if not hasattr(self._persistence, "get_tasks_by_workflow"):
             return False
         tasks = self._persistence.get_tasks_by_workflow(workflow_id)
@@ -1390,7 +1404,7 @@ class BaseRunner:
 
         Guards COMPLETED with ``_has_non_terminal_tasks``: if the evaluator
         reports COMPLETED but tasks are still non-terminal (a lease-reclaimed
-        zombie, an in-flight dead-letter, a step being retried), the runners are
+        zombie, a task still being saved as dead-lettered, a step being retried), the runners are
         LEFT in RUNNING rather than prematurely completed — matching the
         preventative "verify all tasks terminal before COMPLETED" contract.
         Previously RunnerService completed purely on status, with no such guard.

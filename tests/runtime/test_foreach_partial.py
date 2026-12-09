@@ -223,3 +223,86 @@ def test_rerun_from_here_fills_the_gap_and_rebuilds_the_aggregate(evaluator, sto
     assert out.status == ExecutionStatus.COMPLETED, out
     assert out.outputs["built"] == ["a.html", "b.html", "c.html"]
     assert out.outputs["missing"] == []
+
+
+def test_run_completes_when_a_permanent_failure_was_its_last_work():
+    """Found live: the last task of a partial fan-out failed PERMANENTLY. The
+    runner failed the step first (which completed the workflow) and saved the
+    task as dead-lettered after, so the all-tasks-terminal guard saw it still
+    running and left the run "running" until the slow finalisation pass. A run
+    that FAILS skips that guard, which is why nothing hit this before `partial`
+    let a run complete with a failed task."""
+    mongomock = pytest.importorskip("mongomock")
+    from facetwork.runtime.agent import ToolRegistry
+    from facetwork.runtime.entities import (
+        RunnerDefinition,
+        RunnerState,
+        TaskState,
+        WorkflowDefinition,
+    )
+    from facetwork.runtime.errors import PermanentError
+    from facetwork.runtime.mongo_store import MongoStore
+    from facetwork.runtime.runner import RunnerConfig, RunnerService
+
+    store = MongoStore(database_name="fw_test_partial", client=mongomock.MongoClient())
+    evaluator = Evaluator(persistence=store, telemetry=Telemetry(enabled=False))
+    program = emit_dict(parse(SOURCE))
+    wf = find_workflow(program, "demo.gaps.Fan")
+    result = evaluator.execute(wf, inputs={"ks": ["a", "b"]}, program_ast=program)
+    assert result.status == ExecutionStatus.PAUSED
+    store.save_runner(
+        RunnerDefinition(
+            uuid="r-partial",
+            workflow_id=result.workflow_id,
+            workflow=WorkflowDefinition(
+                uuid=result.workflow_id,
+                name="Fan",
+                namespace_id="demo.gaps",
+                facet_id="f",
+                flow_id="flow",
+                starting_step="s",
+                version="1.0",
+            ),
+            state=RunnerState.RUNNING,
+            start_time=1,
+        )
+    )
+
+    def build(payload):
+        if payload["k"] == "b":
+            raise PermanentError("no data for b")
+        return {"out": payload["k"] + ".html"}
+
+    registry = ToolRegistry()
+    registry.register("demo.gaps.Build", build)
+    svc = RunnerService(store, evaluator, RunnerConfig(), registry)
+    svc.cache_workflow_ast(result.workflow_id, wf)
+
+    # The race, made deterministic: another runner processes the continuation
+    # that fail_step queues, completes the workflow and tries to finish the run
+    # BEFORE this runner has saved the task as dead-lettered. Its guard sees the
+    # task still running and declines.
+    real_fail_step = evaluator.fail_step
+
+    def fail_then_complete_elsewhere(step_id, msg="", **kw):
+        real_fail_step(step_id, msg, **kw)
+        out = evaluator.resume(result.workflow_id, wf, program, {"ks": ["a", "b"]})
+        assert out.status == ExecutionStatus.COMPLETED
+        svc._update_runner_terminal_state(result.workflow_id, out.status)
+        assert store.get_runner("r-partial").state == RunnerState.RUNNING  # declined
+
+    evaluator.fail_step = fail_then_complete_elsewhere
+
+    tasks = sorted(
+        (t for t in store.get_tasks_by_workflow(result.workflow_id) if t.name.endswith("Build")),
+        key=lambda t: store.get_step(t.step_id).get_attribute("k"),
+    )
+    assert len(tasks) == 2
+    for t in tasks:  # "a" succeeds, then "b" fails last
+        t.state = TaskState.RUNNING
+        t.server_id = svc._server_id
+        store.save_task(t)
+        svc._process_event_task(t)
+
+    assert store.get_task(tasks[1].uuid).state == TaskState.DEAD_LETTER
+    assert store.get_runner("r-partial").state == RunnerState.COMPLETED
