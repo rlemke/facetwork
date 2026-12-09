@@ -58,7 +58,7 @@ The following tokens are reserved:
 - `facet`, `event`, `workflow`, `implicit`, `schema`
 - `with`, `as`
 - `andThen`, `yield`
-- `foreach`, `in`, `limit` (contextual — still usable as an identifier)
+- `foreach`, `in`; `limit`, `partial`, `into`, `max` (contextual — still usable as identifiers)
 - `when`, `case`
 - `prompt`, `script`, `python`
 - `true`, `false`, `null`
@@ -134,8 +134,10 @@ when_block          := "{" when_case+ "}" ;
 when_case           := "case" expr "=>" block
                     | "case" "_" "=>" block ;
 
-foreach_clause     := "foreach" ident "in" reference foreach_limit? ;
-foreach_limit      := "limit" ( literal | reference ) ;
+foreach_clause     := "foreach" ident "in" reference foreach_mod* ;
+foreach_mod        := "limit" ( literal | reference )
+                    | "partial" "into" ident ( "max" ( literal | reference ) )? ;
+                      (each modifier at most once, in either order)
 
 prompt_block       := "{" prompt_directive* "}" ;
 prompt_directive   := "system" string
@@ -259,6 +261,27 @@ workflow ProcessAllRegions(regions: Json) => (results: Json) andThen foreach r i
 The cap may also be a reference (`limit $.width`) so it is tunable per run.
 `limit 1` serialises; omitting the clause is unbounded (the default).
 See [ffl-foreach-limit.md](../../architecture/ffl-foreach-limit.md).
+
+Without further clauses one failed iteration fails the whole `foreach` (once
+every iteration has finished). Add `partial into NAME` to let it finish with
+gaps instead: each failed iteration becomes a record
+`{index, item, step, facet, error}` in the declared return NAME, in iteration
+order, and `+=` aggregates only the iterations that worked.
+
+workflow ProcessAllRegions(regions: Json) =&gt; (results: Json, missing: Json)
+    andThen foreach r in $.regions limit 8 partial into missing max 5 {
+    processed = ProcessRegion(region = r.name)
+    yield ProcessAllRegions(results += processed.result)
+}
+
+If EVERY iteration fails the step still fails, so a dead data source cannot
+produce a green run with an empty result. `max N` fails it past N missing
+(a literal or a reference). NAME is always set, to `[]` when nothing failed.
+Rules: `FOREACH_PARTIAL_UNKNOWN_RETURN`, `FOREACH_PARTIAL_RETURN_YIELDED`,
+`FOREACH_PARTIAL_MAX_NOT_INTEGER`. See
+[ffl-foreach-pairing-and-gaps.md](../../architecture/ffl-foreach-pairing-and-gaps.md).
+To fan out over PAIRS of two lists, pair them first with the built-in
+`fw.list.Zip` (by position) or `fw.list.Join` (by key).
 
 ### Prompt block (LLM-driven event facet)
 event facet Summarize(text: String) => (summary: String) prompt {

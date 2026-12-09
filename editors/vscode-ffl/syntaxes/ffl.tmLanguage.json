@@ -257,8 +257,8 @@
           }
         },
         {
-          "comment": "contextual keywords: limit after a foreach source, after after a call",
-          "match": "(?<=[\\w)\\]])\\s+(limit|after)\\b(?=\\s+[\\w$\"])",
+          "comment": "contextual keywords: limit / partial into NAME max after a foreach source, after after a call",
+          "match": "(?<=[\\w)\\]])\\s+(limit|after|partial|into|max)\\b(?=\\s+[\\w$\"])",
           "captures": {
             "1": {
               "name": "keyword.control.ffl"

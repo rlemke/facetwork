@@ -322,6 +322,18 @@ class StatementBlocksContinueHandler(StateHandler):
             self.step.request_state_change(True)
             return StateChangeResult(step=self.step)
 
+        # A nested block (a foreach iteration) is judged by the block that owns
+        # it. When that block COMPLETED with the iteration errored, it already
+        # decided the error was acceptable (`foreach … partial into NAME`
+        # records it instead of failing), so counting it again here would fail
+        # the step the foreach just allowed to finish. Without `partial` a
+        # foreach never completes with an errored iteration, so nothing else
+        # changes.
+        complete_ids = {b.id for b in blocks if b.is_complete}
+        blocks = [
+            b for b in blocks if not (b.is_error and b.block_id and b.block_id in complete_ids)
+        ]
+
         analysis = BlockAnalysis.load(self.step, blocks, mixins=False)
 
         if analysis.done:

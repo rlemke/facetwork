@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lark import Lark
-from lark.exceptions import UnexpectedCharacters, UnexpectedInput, UnexpectedToken
+from lark.exceptions import UnexpectedCharacters, UnexpectedInput, UnexpectedToken, VisitError
 
 from .ast import Program
 from .preprocess import (
@@ -125,6 +125,13 @@ class FFLParser:
         try:
             tree = self._parser.parse(preprocessed)
             return transformer.transform(tree)
+        except VisitError as e:
+            # A transformer callback raised (a contextual-keyword check such as
+            # `limit`/`partial` on a foreach). Lark wraps it; surface the
+            # ParseError itself, which carries the line and column.
+            if isinstance(e.orig_exc, ParseError):
+                raise e.orig_exc from None
+            raise
         except UnexpectedCharacters as e:
             raise ParseError(
                 f"Unexpected character '{e.char}'",

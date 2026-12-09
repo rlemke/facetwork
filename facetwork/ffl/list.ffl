@@ -1,0 +1,62 @@
+/** Pairing two lists, shipped with Facetwork.
+  *
+  * `foreach` iterates over ONE list. Pairing two (by position, or by a key)
+  * had no FFL form, so domains wrote handlers whose only job was to pair:
+  * pypsa-data's `MirrorPairs`, osm's `PlanCityPairs`, census's `JoinGeo`.
+  * Each one decided on its own what happens to an item with no partner, and
+  * nothing in the run showed the answer.
+  *
+  * These two facets make that decision visible in the FFL. An item that does
+  * not pair is never dropped: `Zip` refuses lists of different length, and
+  * `Join` RETURNS the unmatched items as `left_only` / `right_only`, so the
+  * workflow yields them, fans out over them or asserts on them.
+  *
+  * Each pair is `{"left": <item>, "right": <item>}`, so a body over the pairs
+  * reads `$.p.left.url` and `$.p.right.url`.
+  *
+  * Order is deterministic: pairs follow `left`, and `right_only` follows
+  * `right`, so a fan-out over the pairs aggregates reproducibly. */
+namespace fw.list {
+
+    /** Pair two lists by POSITION.
+      *
+      * Lists of different length FAIL the step, naming both lengths. Pairing
+      * by position when one list is a row short silently misaligns every pair
+      * after the gap, which is the failure `fw.compare` reports as "records
+      * matched by file position". If the lists can legitimately differ, they
+      * share a key: use `Join`. */
+    event facet Zip(left: Json, right: Json) => (
+        pairs: Json,
+        count: Long
+    ) with Effect(kind = "pure") with Cost(tier = "free")
+
+    /** Pair two lists of objects by KEY.
+      *
+      * `left_key` names the field on each `left` item; `right_key` on each
+      * `right` item (`""` = the same name). A dotted name (`"props.geoid"`)
+      * reads a nested field. Keys compare EXACTLY: `"06001"` and `6001` do
+      * not match, because guessing a coercion is how a join silently loses
+      * the leading zeros of every FIPS code.
+      *
+      * An item without the key fails the step, naming its position: it is a
+      * schema problem, not an unmatched item.
+      *
+      * `duplicates`: `"fail"` (default) fails the step when a key occurs
+      * more than once on either side, naming the key; `"all"` pairs every
+      * combination, in `left` order then `right` order.
+      *
+      * `left_only` / `right_only` hold the items that found no partner, in
+      * their list's order. They are returned, never dropped. */
+    event facet Join(
+        left: Json,
+        right: Json,
+        left_key: String,
+        right_key: String = "",
+        duplicates: String = "fail"
+    ) => (
+        pairs: Json,
+        left_only: Json,
+        right_only: Json,
+        count: Long
+    ) with Effect(kind = "pure") with Cost(tier = "free")
+}

@@ -1,0 +1,36 @@
+// 22 — foreach … partial into NAME: a fan-out that finishes with gaps.
+//
+// Without `partial`, one failed iteration fails the whole foreach (once every
+// iteration has finished), and the `+=` aggregate of all the iterations that
+// worked is thrown away.
+//
+// With it, each failed iteration becomes a record in the declared return NAME:
+//
+//     {"index": 41, "item": "06041", "step": "atlas",
+//      "facet": "canonical.gaps.BuildCountyAtlas", "error": "…"}
+//
+// in iteration order, and `+=` collects only the iterations that worked. The
+// record carries `index` and `item` because, once gaps are allowed, `built`
+// is no longer position-aligned with the input.
+//
+// Two limits keep a gap from hiding a failure:
+//   - if EVERY iteration fails, the step still fails, so a data source that is
+//     down cannot produce a green run with an empty result;
+//   - `max N` fails it once more than N are missing.
+//
+// NAME is always set, to [] when nothing failed. There is deliberately no
+// form that skips failures without recording them.
+//
+// `partial`, `into` and `max` are contextual keywords, like `limit`, and
+// combine with it in either order.
+
+namespace canonical.gaps {
+
+    event facet BuildCountyAtlas(fips: String) => (html: String)
+
+    workflow BuildAll(counties: Json, tolerate: Int = 10) => (built: Json, missing: Json)
+        andThen foreach c in $.counties limit 8 partial into missing max $.tolerate {
+            atlas = BuildCountyAtlas(fips = $.c)
+            yield BuildAll(built += atlas.html)
+        }
+}

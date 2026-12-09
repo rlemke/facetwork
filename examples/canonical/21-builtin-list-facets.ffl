@@ -1,0 +1,42 @@
+// 21 — fw.list: pairing two lists by position or by key, with no handler.
+//
+// `foreach` takes ONE list. To fan out over PAIRS (a file and its mirror, a
+// row and its geometry), pair the lists first with a built-in:
+//
+//   fw.list.Zip   by position; lists of different length FAIL the step
+//   fw.list.Join  by key; items with no partner come back in left_only /
+//                 right_only, never dropped
+//
+// Each pair is {"left": …, "right": …}, so the body reads $.p.left.url.
+//
+// The point is that the unmatched items are NAMED RETURNS: what happens to
+// them is decided here, in the FFL, rather than inside a pairing handler.
+
+namespace canonical.pairing {
+
+    event facet Compare(primary: String, mirror: String) => (same: Boolean)
+
+    // The fan-out is a named step so the workflow can read its aggregate.
+    facet CompareEach(pairs: Json) => (results: Json)
+        andThen foreach p in $.pairs {
+            c = Compare(primary = $.p.left.url, mirror = $.p.right.url)
+            yield CompareEach(results += c.same)
+        }
+
+    workflow CheckMirror(primary: Json, mirror: Json) => (
+        results: Json,
+        not_mirrored: Json,
+        orphans: Json
+    ) andThen {
+        j = fw.list.Join(left = $.primary, right = $.mirror, left_key = "name")
+        checked = CompareEach(pairs = j.pairs)
+
+        // A file with no mirror is reported, not lost. To make it an error
+        // instead:   sys.assert(j.left_only == [])
+        yield CheckMirror(
+            results = checked.results,
+            not_mirrored = j.left_only,
+            orphans = j.right_only
+        )
+    }
+}

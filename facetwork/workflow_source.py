@@ -481,6 +481,13 @@ def _render_andthen(
         header += f" foreach {fe['variable']} in {_expr(fe['iterable'])}"
         if fe.get("limit") is not None:
             header += f" limit {_expr(fe['limit'])}"
+        partial = fe.get("partial")
+        if isinstance(partial, dict) and partial.get("into"):
+            # `facet` is not written: the emitter re-derives it from the
+            # declaration the reconstructed body sits in.
+            header += f" partial into {partial['into']}"
+            if partial.get("max") is not None:
+                header += f" max {_expr(partial['max'])}"
     if block.get("when"):
         _open(w, depth, f"{header} when {{", attach)
         _render_when_cases(w, block["when"], depth + 1)

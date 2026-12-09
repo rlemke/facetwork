@@ -41,6 +41,7 @@ _BUILTIN_MODULES: list[tuple[str, str]] = [
     ("facetwork.handlers.exec_handlers", "exec.ffl"),
     ("facetwork.handlers.compare_handlers", "compare.ffl"),
     ("facetwork.handlers.provenance_handlers", "provenance.ffl"),
+    ("facetwork.handlers.list_handlers", "list.ffl"),
 ]
 
 # Built-in FFL with NO handler, on purpose. `fw.human.Approve` must never be

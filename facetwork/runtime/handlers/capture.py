@@ -228,6 +228,8 @@ class StatementCaptureBeginHandler(StateHandler):
         # the sub-step once via ``add_updated_step``.
         self._seen_yield_ids: set[str] = set()
         self._mixin_substep_working: dict[str, StepDefinition] = {}
+        # `foreach … partial into NAME` blocks met while walking, by block id.
+        self._partial_blocks: dict[str, StepDefinition] = {}
 
         # Cache parent's mixin metadata once.  ``mixin_aliases`` maps
         # alias → target facet name; ``target_to_aliases`` is the inverse
@@ -266,8 +268,32 @@ class StatementCaptureBeginHandler(StateHandler):
             )
             return self.stay(push=True)
 
+        # A `+=` aggregate is REBUILT from every yield on each capture, never
+        # appended to the last one. Capture re-walks all completed yields, so
+        # keeping the old value doubled it whenever a completed step captured
+        # again (Re-run From Here inside a fan-out: [a, c] became
+        # [a, c, a, c, b]). Only `+=` accumulators are cleared: they hold
+        # nothing but what these yields put there.
+        for name in [
+            n for n, a in self.step.attributes.returns.items() if getattr(a, "append", False)
+        ]:
+            del self.step.attributes.returns[name]
+
+        # Top-level blocks first, iteration sub-blocks after them by index. The
+        # foreach block's own walk visits its iterations in index order, and
+        # the dedup above means whoever reaches a yield first fixes its place;
+        # in store order an iteration that completed LATER (a re-run one)
+        # would be merged out of iteration order.
+        statement_blocks.sort(
+            key=lambda b: (
+                getattr(b, "foreach_index", None) is not None,
+                getattr(b, "foreach_index", None) or 0,
+            )
+        )
+        self._partial_blocks = {}
         for block in statement_blocks:
             self._merge_yields_from_block(block)
+        self._assign_missing_records()
 
         self.step.request_state_change(True)
         return StateChangeResult(step=self.step)
@@ -328,6 +354,8 @@ class StatementCaptureBeginHandler(StateHandler):
         if block.attributes.returns:
             for name, attr in block.attributes.returns.items():
                 self.step.attributes.set_return(name, attr.value, attr.type_hint)
+
+        self._note_partial_block(block)
 
         # Collect every completed yield under this block — filtering now
         # happens during routing instead of during collection.  Inner-facet-
@@ -416,6 +444,7 @@ class StatementCaptureBeginHandler(StateHandler):
                 getattr(b, "foreach_index", -1),
             ),
         ):
+            self._note_partial_block(s)
             yields.extend(self._collect_yields_recursive(s.id))
 
         # Also follow step_body blocks: for each non-block step, check if
@@ -425,9 +454,43 @@ class StatementCaptureBeginHandler(StateHandler):
                 child_blocks = self.context.persistence.get_blocks_by_step(s.id)
                 for cb in child_blocks:
                     if cb.is_complete:
+                        self._note_partial_block(cb)
                         yields.extend(self._collect_yields_recursive(cb.id))
 
         return yields
+
+    def _note_partial_block(self, block: "StepDefinition") -> None:
+        """Remember a completed `foreach … partial into NAME` block."""
+        partial_blocks = getattr(self, "_partial_blocks", None)
+        if partial_blocks is None:
+            return
+        from .block_execution import FOREACH_MISSING_ATTR
+
+        if block.attributes.get_param(FOREACH_MISSING_ATTR) is not None:
+            partial_blocks[str(block.id)] = block
+
+    def _assign_missing_records(self) -> None:
+        """Assign each partial foreach's missing-iteration records to NAME.
+
+        Routed like a yield, by name: the records belong to the step running
+        the facet that declared the foreach (the walk also reaches the bodies of
+        facets CALLED from here, whose own `partial` belongs to them). Assigned,
+        never merged: the block recomputes the full list each time it finishes,
+        so a retried run does not accumulate stale records.
+        """
+        from .block_execution import FOREACH_MISSING_ATTR
+
+        for block in self._partial_blocks.values():
+            info = block.attributes.get_param(FOREACH_MISSING_ATTR) or {}
+            into = info.get("into")
+            owner = info.get("facet") or ""
+            mine = (
+                _names_match(owner, self.step.facet_name)
+                if owner
+                else str(block.container_id) == str(self.step.id)
+            )
+            if into and mine:
+                self.step.attributes.set_return(into, list(info.get("records") or []), "Json")
 
     def _merge_yield_into_parent(self, yield_step: "StepDefinition") -> None:
         """Merge a yield into the parent step's returns.

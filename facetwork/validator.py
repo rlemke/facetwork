@@ -1350,6 +1350,19 @@ class FFLValidator:
                 other_block_steps,
             )
 
+        # `foreach … partial into NAME [max N]` — NAME must be a declared
+        # return, or the missing-iteration records would have nowhere to go.
+        if body.foreach and body.foreach.partial is not None:
+            self._validate_foreach_partial(
+                body,
+                containing_sig,
+                input_attrs,
+                steps,
+                step_returns,
+                parent_foreach_var,
+                other_block_steps,
+            )
+
         # If foreach, add the iteration variable; inherit from parent if not set
         foreach_var: str | None = None
         if body.foreach:
@@ -2617,6 +2630,66 @@ class FFLValidator:
                     f"unbounded.",
                     limit.location,
                     rule_id="FOREACH_LIMIT_NOT_POSITIVE",
+                )
+        elif isinstance(value, Reference):
+            self._validate_reference(
+                value,
+                input_attrs,
+                steps,
+                step_returns,
+                parent_foreach_var,
+                current_step=None,
+                other_block_steps=other_block_steps,
+            )
+
+    def _validate_foreach_partial(
+        self,
+        body: AndThenBlock,
+        containing_sig: FacetSig,
+        input_attrs: set[str],
+        steps: dict[str, StepInfo],
+        step_returns: dict[str, set[str]],
+        parent_foreach_var: str | None,
+        other_block_steps: set[str] | None,
+    ) -> None:
+        """Validate `foreach v in xs partial into NAME [max N]`.
+
+        NAME receives one record per iteration that failed, so it must be a
+        declared return of the containing facet, and the body must not also
+        yield into it (the records and the yields would be merged into one
+        list that means neither).
+        """
+        partial = body.foreach.partial
+        returns = [
+            p.name for p in (containing_sig.returns.params if containing_sig.returns else [])
+        ]
+        if partial.into not in returns:
+            self._result.add_error(
+                f"`partial into {partial.into}`: '{partial.into}' is not a return of "
+                f"'{containing_sig.name}'. Declare it (`{partial.into}: Json`) so the "
+                f"records of the iterations that failed have somewhere to go"
+                f"{_suggest.suggestion(partial.into, returns, 'returns')}",
+                partial.location,
+                rule_id="FOREACH_PARTIAL_UNKNOWN_RETURN",
+            )
+        else:
+            for y in body.block.yield_stmts:
+                for arg in y.call.args:
+                    if arg.name == partial.into:
+                        self._result.add_error(
+                            f"'{partial.into}' is the `partial into` target of this foreach, "
+                            f"so the body may not also yield into it: the yielded values and "
+                            f"the missing-iteration records would end up in one list",
+                            arg.location or y.location,
+                            rule_id="FOREACH_PARTIAL_RETURN_YIELDED",
+                        )
+        value = partial.max
+        if isinstance(value, Literal):
+            if value.kind != "integer":
+                self._result.add_error(
+                    f"`partial … max` must be an integer literal, got {value.kind}",
+                    partial.location,
+                    rule_id="FOREACH_PARTIAL_MAX_NOT_INTEGER",
                 )
         elif isinstance(value, Reference):
             self._validate_reference(

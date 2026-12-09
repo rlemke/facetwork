@@ -39,6 +39,7 @@ from .ast import (
     FacetSig,
     ForeachClause,
     ForeachLimit,
+    ForeachPartial,
     ImplicitDecl,
     IndexExpr,
     Literal,
@@ -656,34 +657,75 @@ class FFLTransformer(Transformer):
             yield_stmts = self._find_all(items, YieldStmt)
         return Block(steps=steps, yield_stmts=yield_stmts, location=self._loc(meta))
 
-    @v_args(meta=True)
-    def foreach_limit(self, meta, items: list) -> ForeachLimit:
-        # `limit N` — the introducer is matched as a plain IDENT (contextual
-        # keyword, see in_env_clause), so validate it here.
-        introducer = str(items[0])
-        if introducer != "limit":
-            from .parser import ParseError
-
-            raise ParseError(
-                f"Expected `limit <N>` after the foreach iterable, got `{introducer} …`",
-                line=meta.line,
-                column=meta.column,
-            )
-        # The INTEGER callback already yields a plain int; a reference arrives
-        # as a Reference node.
-        value = items[1]
-        if isinstance(value, int):
-            value = Literal(value=value, kind="integer", location=self._loc(meta))
-        return ForeachLimit(value=value, location=self._loc(meta))
+    @staticmethod
+    def _bare_word(node: object) -> str | None:
+        """The word if *node* is a bare identifier (a one-part step_ref), else None."""
+        if isinstance(node, Reference) and not node.is_input and len(node.path) == 1:
+            return node.path[0]
+        return None
 
     @v_args(meta=True)
     def foreach_clause(self, meta, items: list) -> ForeachClause:
+        # Items: the loop variable, the iterable, then the modifier words
+        # (see the grammar comment for why they arrive as one flat run).
+        # `limit`, `partial`, `into` and `max` are CONTEXTUAL keywords: they
+        # stay valid as parameter names everywhere else.
+        from .parser import ParseError
+
         var = items[0]
         ref = items[1]
+        words = list(items[2:])
+        limit: ForeachLimit | None = None
+        partial: ForeachPartial | None = None
+
+        def _err(msg: str, node: object) -> ParseError:
+            loc = getattr(node, "location", None)
+            return ParseError(
+                msg,
+                line=getattr(loc, "line", None) or meta.line,
+                column=getattr(loc, "column", None) or meta.column,
+            )
+
+        def _value(i: int, keyword: str) -> "Literal | Reference":
+            if i >= len(words):
+                raise _err(f"Expected a value after `{keyword}`", words[i - 1])
+            return words[i]
+
+        i = 0
+        while i < len(words):
+            word = self._bare_word(words[i])
+            if word == "limit" and limit is None:
+                value = _value(i + 1, "limit")
+                loc = getattr(words[i], "location", None) or self._loc(meta)
+                limit = ForeachLimit(value=value, location=loc)
+                i += 2
+            elif word == "partial" and partial is None:
+                into = self._bare_word(words[i + 1]) if i + 1 < len(words) else None
+                name = self._bare_word(words[i + 2]) if i + 2 < len(words) else None
+                if into != "into" or not name:
+                    raise _err(
+                        "Expected `partial into <NAME>`, where NAME is a declared "
+                        "return of the containing facet",
+                        words[i],
+                    )
+                loc = getattr(words[i], "location", None) or self._loc(meta)
+                partial = ForeachPartial(into=name, location=loc)
+                i += 3
+                if i < len(words) and self._bare_word(words[i]) == "max":
+                    partial.max = _value(i + 1, "max")
+                    i += 2
+            else:
+                shown = word if word is not None else "a value"
+                raise _err(
+                    f"Expected `limit <N>` or `partial into <NAME>` after the foreach "
+                    f"iterable, got `{shown} …`",
+                    words[i],
+                )
         return ForeachClause(
             variable=var,
             iterable=ref,
-            limit=self._find_one(items, ForeachLimit),
+            limit=limit,
+            partial=partial,
             location=self._loc(meta),
         )
 

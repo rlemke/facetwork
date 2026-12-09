@@ -731,6 +731,9 @@ Sizes: S ≈ days, M ≈ 1–3 weeks, L ≈ a month or more.
   keeps hand-merging, and the next unpinned hand-off fails silently the same
   way.
 - **12. Zip and keyed-join `foreach`, and an explicit missing-item result. (M)**
+  **Built 2026-12-09** as built-in `fw.list.Zip`/`Join` facets and
+  `foreach … partial into NAME [max N]`; see
+  [ffl-foreach-pairing-and-gaps.md](ffl-foreach-pairing-and-gaps.md).
   Gwendia's dot and match products as `foreach` forms over two lists, plus a
   value that marks an iteration as missing so the fan-out finishes and the gap is
   reported. *Why:* pairing by index or key currently needs a handler, and a

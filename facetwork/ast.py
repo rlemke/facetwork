@@ -267,12 +267,26 @@ class ForeachLimit(ASTNode):
 
 
 @dataclass
+class ForeachPartial(ASTNode):
+    """``partial into NAME [max N]`` on a foreach.
+
+    An iteration that errors becomes a record in the containing facet's return
+    ``into`` instead of failing the fan-out. Every iteration missing still
+    fails; ``max`` (a Literal or Reference) fails it past N missing.
+    """
+
+    into: str
+    max: "Literal | Reference | None" = None
+
+
+@dataclass
 class ForeachClause(ASTNode):
-    """Foreach clause: foreach var in reference [limit N]"""
+    """Foreach clause: foreach var in reference [limit N] [partial into NAME [max N]]"""
 
     variable: str
     iterable: Reference
     limit: ForeachLimit | None = None
+    partial: ForeachPartial | None = None
 
 
 @dataclass

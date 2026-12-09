@@ -37,6 +37,13 @@ if TYPE_CHECKING:
 # Underscore-prefixed so it cannot collide with a user-declared attribute.
 _FOREACH_VALUES_ATTR = "_foreach_values"
 _FOREACH_LIMIT_ATTR = "_foreach_limit"
+# `partial … max N`, resolved when the fan-out starts (it may be a reference,
+# and the evaluation context is only built there).
+_FOREACH_PARTIAL_MAX_ATTR = "_foreach_partial_max"
+# `partial into NAME`: {"into", "facet", "records"}, read by statement capture
+# (handlers/capture.py), which assigns the records to NAME on the step running
+# "facet". Shared with capture.py; keep the two in step.
+FOREACH_MISSING_ATTR = "_foreach_missing"
 
 # How long a capped foreach's sub-block may sit non-terminal with no progress
 # before the window nudges it with a continuation.
@@ -60,7 +67,125 @@ def _containing_facet_name_of(context, step) -> str | None:
     return container.facet_name or None
 
 
-class BlockExecutionBeginHandler(StateHandler):
+class _ForeachPartialMixin:
+    """`foreach … partial into NAME [max N]`, shared by the Begin handler (an
+    empty collection completes there) and the Continue handler."""
+
+    def _foreach_clause(self) -> dict:
+        block_ast = self.context.get_block_ast(self.step) or {}
+        foreach = block_ast.get("foreach")
+        return foreach if isinstance(foreach, dict) else {}
+
+    def _partial_max(self) -> int | None:
+        value: Any = self.step.attributes.get_param(_FOREACH_PARTIAL_MAX_ATTR)
+        return None if value is None else int(value)
+
+    def _partial_accepts(self, foreach: dict, errored: list, total: int) -> bool:
+        """Whether a `partial` foreach may finish with these iterations missing.
+
+        Never when every iteration failed: a fan-out whose data source is down
+        would otherwise go green with an empty result. `max N` tightens that.
+        """
+        if not foreach.get("partial"):
+            return False
+        if len(errored) >= total:
+            return False
+        limit = self._partial_max()
+        return limit is None or len(errored) <= limit
+
+    def _partial_failure_message(self, missing: int, total: int) -> str:
+        if missing >= total:
+            return f"Foreach partial: all {total} iteration(s) failed"
+        return (
+            f"Foreach partial: {missing} of {total} iteration(s) failed, "
+            f"more than the {self._partial_max()} allowed by `max`"
+        )
+
+    def _record_missing(self, foreach: dict, errored: list, total: int) -> None:
+        """Write one record per failed iteration into the `partial into` return.
+
+        The records are stashed on THIS block step; statement capture assigns
+        them to NAME on the step running the facet that declared the foreach
+        (`facet`, stamped by the emitter). That is not always this block's
+        container: a step-body foreach (`s = F() andThen foreach …`) belongs to
+        step `s`, while NAME is a return of the facet around it. Written on
+        every completion, empty included, so a re-run RECOMPUTES the list rather
+        than appending to a stale one, and a declared return is never left unset.
+        """
+        partial = foreach.get("partial") if foreach else None
+        if not isinstance(partial, dict) or not partial.get("into"):
+            return
+        records = [
+            self._missing_record(s)
+            for s in sorted(errored, key=lambda b: getattr(b, "foreach_index", None) or 0)
+        ]
+        self.step.set_attribute(
+            FOREACH_MISSING_ATTR,
+            {"into": partial["into"], "facet": partial.get("facet", ""), "records": records},
+        )
+        if not records:
+            return
+        msg = (
+            f"foreach finished with {len(records)} of {total} iteration(s) missing "
+            f"(recorded in '{partial['into']}'); first: index {records[0]['index']}: "
+            f"{records[0]['error']}"
+        )
+        logger.warning("%s (block_id=%s workflow_id=%s)", msg, self.step.id, self.step.workflow_id)
+        self._save_step_log(
+            msg,
+            details={"missing": len(records), "total": total, "into": partial["into"]},
+        )
+
+    def _missing_record(self, sub_block) -> dict:
+        """`{index, item, step, facet, error}` for one failed iteration.
+
+        `index` and `item` are what make the record usable: once gaps are
+        allowed, a `+=` aggregate is no longer position-aligned with the input.
+        """
+        failed = None
+        try:
+            children = list(self.context.persistence.get_steps_by_block(sub_block.id))
+        except Exception:  # noqa: BLE001 — the record is still worth writing without it
+            children = []
+        for child in children:
+            if child.is_error:
+                failed = child
+                break
+        error = (
+            failed.transition.error if failed is not None else None
+        ) or sub_block.transition.error
+        return {
+            "index": sub_block.foreach_index,
+            "item": sub_block.foreach_value,
+            "step": (failed.statement_name or "") if failed is not None else "",
+            "facet": (failed.facet_name or "") if failed is not None else "",
+            "error": str(error) if error else "",
+        }
+
+    def _save_step_log(self, message: str, details: dict) -> None:
+        import time
+
+        from ..entities.logging import StepLogEntry, StepLogLevel, StepLogSource
+        from ..types import generate_id
+
+        try:
+            self.context.persistence.save_step_log(
+                StepLogEntry(
+                    uuid=generate_id(),
+                    step_id=str(self.step.id),
+                    workflow_id=str(self.step.workflow_id),
+                    source=StepLogSource.FRAMEWORK,
+                    level=StepLogLevel.WARNING,
+                    message=message,
+                    details=details,
+                    time=int(time.time() * 1000),
+                )
+            )
+        except Exception:  # noqa: BLE001 — a log write must never fail the fan-out
+            logger.debug("Could not save step log for block %s", self.step.id, exc_info=True)
+
+
+class BlockExecutionBeginHandler(_ForeachPartialMixin, StateHandler):
     """Handler for state.block.execution.Begin.
 
     Initializes block execution by analyzing the block structure
@@ -234,6 +359,7 @@ class BlockExecutionBeginHandler(StateHandler):
                         changed = True
                 if changed:
                     self.context.changes.add_updated_step(container)
+            self._record_missing(foreach, [], 0)
             self.step.request_state_change(True)
             return StateChangeResult(step=self.step)
 
@@ -241,6 +367,9 @@ class BlockExecutionBeginHandler(StateHandler):
         # elements always run; only the width changes. Without a limit nothing
         # below alters the historical behaviour (create every sub-block now).
         limit = self._resolve_foreach_limit(foreach, evaluator, eval_ctx)
+        partial_max = self._resolve_partial_max(foreach, evaluator, eval_ctx)
+        if partial_max is not None:
+            self.step.set_attribute(_FOREACH_PARTIAL_MAX_ATTR, partial_max)
         if limit is not None:
             iterable = list(iterable)
             # The refill in _continue_foreach needs the elements again. Re-deriving
@@ -350,6 +479,25 @@ class BlockExecutionBeginHandler(StateHandler):
                 + ("" if is_literal else " (0 means unbounded for a parameterised cap)")
             )
         return limit
+
+    def _resolve_partial_max(self, foreach: dict, evaluator, eval_ctx) -> int | None:
+        """Resolve `partial … max N` to a non-negative int, or None if absent.
+
+        Like the limit, an unresolvable value fails the run: silently dropping
+        the threshold would let a fan-out finish with more gaps than the author
+        said were acceptable.
+        """
+        partial = foreach.get("partial")
+        if not isinstance(partial, dict) or "max" not in partial:
+            return None
+        raw = evaluator.evaluate(partial["max"], eval_ctx)
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            raise RuntimeError(f"foreach partial max must be an integer, got {raw!r}") from None
+        if value < 0:
+            raise RuntimeError(f"foreach partial max must be >= 0, got {value}")
+        return value
 
     def _process_when(self, block_ast: dict) -> StateChangeResult:
         """Process a when block by evaluating conditions and creating sub-blocks.
@@ -656,7 +804,7 @@ class BlockExecutionBeginHandler(StateHandler):
         return StateChangeResult(step=self.step)
 
 
-class BlockExecutionContinueHandler(StateHandler):
+class BlockExecutionContinueHandler(_ForeachPartialMixin, StateHandler):
     """Handler for state.block.execution.Continue.
 
     Polls block progress, creates newly eligible steps,
@@ -773,6 +921,7 @@ class BlockExecutionContinueHandler(StateHandler):
 
         if not sub_blocks:
             # No sub-blocks (empty iterable), complete
+            self._record_missing(self._foreach_clause(), [], 0)
             self.step.request_state_change(True)
             return StateChangeResult(step=self.step)
 
@@ -797,13 +946,17 @@ class BlockExecutionContinueHandler(StateHandler):
         # Not done until every element has had its turn, not just the ones
         # currently materialized.
         if terminal == total and remaining == 0:
-            if errored:
+            foreach = self._foreach_clause()
+            if errored and not self._partial_accepts(foreach, errored, total):
                 errors = [s.transition.error for s in errored if s.transition.error]
                 msg = f"Foreach block has {len(errored)} errored sub-block(s)"
+                if foreach.get("partial"):
+                    msg = self._partial_failure_message(len(errored), total)
                 if errors:
                     msg += f": {errors[0]}"
                 self.step.mark_error(RuntimeError(msg))
                 return StateChangeResult(step=self.step)
+            self._record_missing(foreach, errored, total)
             self.step.request_state_change(True)
             return StateChangeResult(step=self.step)
 

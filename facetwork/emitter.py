@@ -341,6 +341,22 @@ class JSONEmitter:
         }
         return self._add_metadata(data, node)
 
+    def _emit_decl_body(self, decl_name: str, body: Any) -> Any:
+        """Emit a declaration's body, remembering whose body it is.
+
+        A `foreach … partial into NAME` names a return of the facet whose body
+        holds it, which a step-body foreach (`s = F() andThen foreach …`)
+        cannot tell from its runtime position: its block belongs to step `s`.
+        So the emitted clause carries the declaring facet's name, the way a
+        yield carries its target.
+        """
+        outer = getattr(self, "_decl_name", None)
+        self._decl_name = decl_name
+        try:
+            return self._emit_body(body)
+        finally:
+            self._decl_name = outer
+
     def _emit_body(self, body) -> Any:
         """Emit a body field, handling single vs multiple andThen blocks."""
         if isinstance(body, list):
@@ -367,7 +383,7 @@ class JSONEmitter:
         if node.pre_script:
             data["pre_script"] = self._convert(node.pre_script)
         if node.body:
-            data["body"] = self._emit_body(node.body)
+            data["body"] = self._emit_decl_body(node.sig.name, node.body)
         if node.catch:
             data["catch"] = self._convert(node.catch)
         if node.environment:
@@ -393,7 +409,7 @@ class JSONEmitter:
         if node.pre_script:
             data["pre_script"] = self._convert(node.pre_script)
         if node.body:
-            data["body"] = self._emit_body(node.body)
+            data["body"] = self._emit_decl_body(node.sig.name, node.body)
         if node.catch:
             data["catch"] = self._convert(node.catch)
         if node.environment:
@@ -419,7 +435,7 @@ class JSONEmitter:
         if node.pre_script:
             data["pre_script"] = self._convert(node.pre_script)
         if node.body:
-            data["body"] = self._emit_body(node.body)
+            data["body"] = self._emit_decl_body(node.sig.name, node.body)
         if node.catch:
             data["catch"] = self._convert(node.catch)
         if node.environment:
@@ -611,6 +627,13 @@ class JSONEmitter:
         # the dict it always has — no existing consumer sees a new key.
         if node.limit is not None:
             data["limit"] = self._convert(node.limit.value)
+        if node.partial is not None:
+            partial: dict = {"into": node.partial.into}
+            if getattr(self, "_decl_name", None):
+                partial["facet"] = self._decl_name
+            if node.partial.max is not None:
+                partial["max"] = self._convert(node.partial.max)
+            data["partial"] = partial
         return data
 
     def _literal(self, node: Literal) -> dict:
