@@ -148,6 +148,41 @@ class TestDecide:
         svc.run_once()
         assert _finish(evaluator, wf, program, result) == {"outcome": "held back"}
 
+    def test_run_completes_when_the_resume_was_its_last_work(self, store, evaluator, program):
+        # Found live: the "not approved" branch writes nothing, so the fw:resume
+        # is the workflow's last task. The resume finished the workflow while
+        # that task was still running, the all-tasks-terminal guard declined,
+        # and the run read "running" until the periodic finalisation pass.
+        from facetwork.runtime.entities import (
+            RunnerDefinition,
+            RunnerState,
+            WorkflowDefinition,
+        )
+
+        wf, result = _start(evaluator, program, "Branch")
+        store.save_runner(
+            RunnerDefinition(
+                uuid="r-gate",
+                workflow_id=result.workflow_id,
+                workflow=WorkflowDefinition(
+                    uuid=result.workflow_id,
+                    name="Branch",
+                    namespace_id="demo.gate",
+                    facet_id="f",
+                    flow_id="flow",
+                    starting_step="s",
+                    version="1.0",
+                ),
+                state=RunnerState.RUNNING,
+                start_time=1,
+            )
+        )
+        svc = _svc(store, evaluator, wf, result)
+        [a] = approvals.list_pending(store)
+        approvals.decide(store, a.task_id, approved=False, decided_by="x@example.org")
+        assert svc.run_once() == 1
+        assert store.get_runner("r-gate").state == RunnerState.COMPLETED
+
     def test_second_decider_loses_and_learns_who_won(self, store, evaluator, program):
         _start(evaluator, program, "Branch")
         [a] = approvals.list_pending(store)

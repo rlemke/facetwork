@@ -1438,6 +1438,14 @@ class RunnerService(BaseRunner):
             task.updated = _current_time_ms()
             self._safe_save_task(task)
 
+            # The resume above ran while THIS task was still running, so if it
+            # finished the workflow, the all-tasks-terminal guard declined to
+            # complete the runner. Re-check now that the task is terminal;
+            # otherwise a workflow whose last work was an agent step (or an
+            # fw.human.Approve whose branch writes nothing) reads "running"
+            # until the periodic finalisation pass.
+            self._finish_runner_if_root_terminal(workflow_id)
+
             self._update_handled_stats(RESUME_TASK_NAME, handled=True)
 
             logger.info(
@@ -2125,6 +2133,21 @@ class RunnerService(BaseRunner):
                 logger.info("Approval %s: stored decision replayed (%s)", task_id[:12], outcome)
         except Exception:
             logger.warning("Approval replay failed for step %s", step_id[:12], exc_info=True)
+
+    def _finish_runner_if_root_terminal(self, workflow_id: str) -> None:
+        """Terminalise the runner if the workflow's root step already finished."""
+        if not workflow_id or not hasattr(self._persistence, "get_workflow_root"):
+            return
+        try:
+            root = self._persistence.get_workflow_root(workflow_id)
+            if root is None or not root.is_terminal:
+                return
+            status = ExecutionStatus.ERROR if root.is_error else ExecutionStatus.COMPLETED
+            self._update_runner_terminal_state(workflow_id, status)
+        except Exception:
+            logger.debug(
+                "Post-resume runner finalisation failed for %s", workflow_id, exc_info=True
+            )
 
     def _resume_workflow_for_step(self, workflow_id: str, step_id: str) -> None:
         """Resume a workflow scoped to a single completed step.
