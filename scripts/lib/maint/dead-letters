@@ -27,6 +27,10 @@
 #   fw maint dead-letters --retry-all         # re-enqueue everything (deliberate)
 #   fw maint dead-letters --drop NAME --reason "typo'd region, never valid"
 #                                             # retire what can never succeed
+#
+# A failed iteration of a COMPLETED `foreach … partial into NAME` is listed as an
+# "accepted gap" and never fails the check: the workflow already recorded it in
+# a declared return. It is still a dead letter, so --retry/--drop reach it.
 source "$(dirname "${BASH_SOURCE[0]}")/../_helpers/_bootstrap.sh"
 source "$FW_LIB/_helpers/_env.sh"
 set -uo pipefail
@@ -129,13 +133,37 @@ if retry_all or retry_name:
     print("retrying deliberately rather than on a timer.")
     raise SystemExit(0)
 
+gaps = [g for g in groups if g.accepted_gap]
+groups = [g for g in groups if not g.accepted_gap]
 forgotten = [g for g in groups if g.forgotten]
+
+def _age(g):
+    return f"{g.oldest_hours / 24:.1f}d" if g.oldest_hours >= 48 else f"{g.oldest_hours:.0f}h"
+
+if gaps:
+    # Listed, never alarmed: a completed `foreach … partial into NAME` already
+    # recorded these in the run's output. Retry re-runs the task but does NOT
+    # update that output; Re-run From Here on the failed step does.
+    n = sum(g.count for g in gaps)
+    print(f"{n} accepted gap(s) in {len(gaps)} facet(s) — failed iterations a")
+    print("`foreach … partial` recorded in its output (not alarmed):\n")
+    for g in gaps:
+        print(f"  {g.name[:45]:<46}{g.count:>4}{_age(g):>10}")
+        for e in g.errors[:1]:
+            print(f"      {e[:110]}")
+    print("\n  To fill a gap: Re-run From Here on the failed step (dashboard, or")
+    print("  the fw_rerun_step MCP tool). --retry re-runs it but leaves the result as is.\n")
+
+if not groups:
+    print("no unattended dead letters.")
+    raise SystemExit(0)
+
 total = sum(g.count for g in groups)
 print(f"{total} dead-lettered task(s) in {len(groups)} facet(s):\n")
 print(f"{'facet':<46}{'n':>4}{'oldest':>10}")
 print("-" * 74)
 for g in groups:
-    age = f"{g.oldest_hours / 24:.1f}d" if g.oldest_hours >= 48 else f"{g.oldest_hours:.0f}h"
+    age = _age(g)
     mark = "  <-- FORGOTTEN" if g.forgotten else ""
     print(f"{g.name[:45]:<46}{g.count:>4}{age:>10}{mark}")
     for e in g.errors:

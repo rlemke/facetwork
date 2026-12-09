@@ -33,6 +33,8 @@ from datetime import datetime
 
 # `fw` execs this file directly, so nothing has sourced .env — see _dotenv.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "_helpers"))
+# The repo root, for facetwork.runtime.dead_letters (missing-iteration count).
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
 from _dotenv import load_env  # noqa: E402
 
 load_env(__file__)
@@ -72,7 +74,16 @@ def collect(db, rid):
         r = s.get("resources") or {}
         if r and s.get("server_name") not in caps:
             caps[s["server_name"]] = r
-    return {"runner": runner, "tasks": tasks, "logs": logs, "hosts": hosts, "caps": caps}
+    # Gaps a `foreach … partial into NAME` accepted. Their failed tasks are in
+    # the err column like any other failure; this says how many of those the
+    # workflow chose to tolerate, so "err 3" on a COMPLETED run is explained.
+    try:
+        from facetwork.runtime.dead_letters import partial_gaps
+        gaps = partial_gaps(db, runner.get("workflow_id")) if runner.get("workflow_id") else []
+    except Exception:  # noqa: BLE001 — a report missing this line beats no report
+        gaps = []
+    return {"runner": runner, "tasks": tasks, "logs": logs, "hosts": hosts, "caps": caps,
+            "gaps": gaps}
 
 
 def per_server(data):
@@ -221,6 +232,11 @@ def main() -> int:
                         for h, v in stats.items()},
             "advertised": data["caps"],
             "parsed_peak_gb": {h: max(v) for h, v in peaks.items()},
+            "missing_iterations": [
+                {"block_id": g["block_id"], "into": g["into"], "missing": g["missing"],
+                 "indexes": [r.get("index") for r in g["records"]]}
+                for g in data["gaps"]
+            ],
         }, indent=2, default=str))
         return 0
 
@@ -228,6 +244,11 @@ def main() -> int:
     print(f"  runner {rid}")
     print(f"  started {_ts(r.get('start_time'))}   ended {_ts(r.get('end_time'))}   wall {_dur(wall)}")
     print(f"  tasks {len(data['tasks'])}   log lines {len(data['logs'])}")
+    for g in data["gaps"]:
+        idx = ", ".join(str(r.get("index")) for r in g["records"][:10])
+        more = " …" if g["missing"] > 10 else ""
+        print(f"  missing iterations {g['missing']} — accepted by foreach partial into "
+              f"'{g['into']}' (index {idx}{more}); their failed tasks count in err")
     if wall > 0 and busy:
         print(f"  server-time {_dur(busy)} across {len(stats)} host(s) "
               f"— parallelism {busy/wall:.1f}x")

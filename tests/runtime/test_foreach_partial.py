@@ -306,3 +306,79 @@ def test_run_completes_when_a_permanent_failure_was_its_last_work():
 
     assert store.get_task(tasks[1].uuid).state == TaskState.DEAD_LETTER
     assert store.get_runner("r-partial").state == RunnerState.COMPLETED
+
+
+# --- dead letters a partial fan-out accepted ---------------------------------
+
+
+def _mongo_run(name, ks, fail):
+    """Run on a MongoStore over mongomock, so dead_letters reads real step docs."""
+    mongomock = pytest.importorskip("mongomock")
+    from facetwork.runtime.mongo_store import MongoStore
+
+    store = MongoStore(database_name="fw_test_gaps", client=mongomock.MongoClient())
+    # _run walks every step; MemoryStore has that helper, MongoStore does not.
+    store.get_all_steps = lambda: [store._doc_to_step(d) for d in store._db.steps.find()]
+    evaluator = Evaluator(persistence=store, telemetry=Telemetry(enabled=False))
+    program = emit_dict(parse(SOURCE))
+    result = _run(evaluator, store, program, name, ks, fail)
+    return store, evaluator, program, result
+
+
+def _dead_letter_for_failed_build(store, hours_ago=48):
+    """Insert the dead-lettered task a runner would have left behind."""
+    import time
+
+    bad = next(s for s in store.get_all_steps() if s.facet_name.endswith("Build") and s.is_error)
+    now = int(time.time() * 1000)
+    store._db.tasks.insert_one(
+        {
+            "uuid": f"t-{bad.id}",
+            "name": bad.facet_name,
+            "state": "dead_letter",
+            "step_id": str(bad.id),
+            "created": now - hours_ago * 3600000,
+            "error": {"message": "no data"},
+        }
+    )
+    return bad
+
+
+def test_a_gap_the_partial_foreach_recorded_is_not_a_forgotten_dead_letter():
+    """The workflow already wrote this failure into `missing`. Alarming on it
+    as well made every partial run fail selfcheck a day later."""
+    from facetwork.runtime.dead_letters import collect, partial_gaps
+
+    store, _, _, r = _mongo_run("Fan", ["a", "b", "c"], fail={"b"})
+    assert r.status == ExecutionStatus.COMPLETED
+    _dead_letter_for_failed_build(store)
+    groups = collect(store._db)
+    assert len(groups) == 1
+    assert groups[0].accepted_gap is True
+    assert groups[0].forgotten is False, "listed, never alarmed"
+
+    gaps = partial_gaps(store._db, r.workflow_id)
+    assert [g["missing"] for g in gaps] == [1]
+    assert gaps[0]["into"] == "missing"
+
+
+def test_a_failure_without_partial_is_still_a_dead_letter():
+    from facetwork.runtime.dead_letters import collect
+
+    store, _, _, r = _mongo_run("Strict", ["a", "b"], fail={"b"})
+    assert r.status != ExecutionStatus.COMPLETED
+    _dead_letter_for_failed_build(store)
+    g = collect(store._db)[0]
+    assert g.accepted_gap is False
+    assert g.forgotten is True
+
+
+def test_a_rerun_un_accepts_the_gap():
+    """Re-run From Here resets the foreach block, so until it completes again
+    nothing has accepted the failure: derived from the steps, never stamped."""
+    from facetwork.runtime.dead_letters import collect
+
+    store, evaluator, _, _ = _mongo_run("Fan", ["a", "b", "c"], fail={"b"})
+    bad = _dead_letter_for_failed_build(store)
+    evaluator.rerun_step(str(bad.id))
+    assert collect(store._db)[0].accepted_gap is False

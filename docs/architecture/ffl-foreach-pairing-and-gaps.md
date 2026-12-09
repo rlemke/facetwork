@@ -218,13 +218,19 @@ retry budget on an answer that will not change. Choices beyond §2:
   capture instead of appended to, and iteration sub-blocks are merged after
   the top-level blocks. Before that, re-running one step of a completed
   `+=` fan-out turned `[a, c]` into `[a, c, a, c, b]`.
-- **`fw maint workflow-stats`** does not count missing iterations separately;
-  their failed tasks appear among the errors.
-- **Dead letters.** A missing iteration's task exhausted its retries, so it is a
-  dead letter, and `fw maint dead-letters` (in `fw svc selfcheck`) alarms on
-  it after 24 h even though the workflow recorded the gap. Arguably correct
-  (a missing county should be looked at), but it means a partial run is not
-  quiet.
+- **`fw maint workflow-stats`** (added 2026-12-09) prints `missing iterations
+  N — accepted by foreach partial into 'NAME' (index …)` and the same under
+  `missing_iterations` in `--json`. Their failed tasks still count in `err`.
+- **Dead letters** (added 2026-12-09). A missing iteration's task exhausted its
+  retries, so it is a dead letter. `fw maint dead-letters` now lists it under
+  *accepted gaps* and never fails on it, so a partial run no longer trips
+  `fw svc selfcheck` a day later. Classification is DERIVED, not stamped
+  (`dead_letters.is_accepted_gap`): walk up from the task's step, and it is a
+  gap when an ERRORED iteration sits directly under a COMPLETED foreach block
+  that has records. So Re-run From Here un-accepts it until the block
+  completes again, and a dead letter inside an iteration that completed anyway
+  (a `catch`) is not one. `--retry` and `--drop` still reach it; the
+  report reminds you that only Re-run From Here updates the result.
 - **A real fan-out converted** (§5 step 3): not yet. The runtime tests drive
   real FFL through the evaluator with chosen iterations failed; no runner or
   fleet run has exercised it.
