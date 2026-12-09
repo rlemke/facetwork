@@ -150,6 +150,25 @@ curl -s http://<infra-host-ip>:5050/v2/facetwork-runner/tags/list
 docker buildx rm fleetbuilder
 ```
 
+### 2.2.1 Domains that failed to bake
+
+The image bakes every `fwh_*` domain in `domains.json`. It does not fail the
+build when one domain cannot be cloned or installed (one bad repo must not stop a
+30-domain build): it tries each domain 3 times, then records the miss in
+`/etc/afl-bake-failures` inside the image. `fw fleet rollout` reads that file
+from every platform of the new tag (`fw fleet verify-baked IMAGE`) and **does
+not switch the fleet** to an image with a miss unless you pass
+`--allow-unbaked`. Each architecture bakes separately, so the two can miss
+different domains.
+
+Why: on 2026-12-09 a passing network error during one build left `cancer` and
+`euclid` out of the arm64 image and `pypsa-earth` and `sentinel2-landchange`
+out of the amd64 one. The file recorded it, nothing read it, the rollout
+reported success, and the generalist runner (which serves `cancer` and
+`euclid`) crash-looped with "not baked into this image" until the next build.
+The fix for a miss like that is to rebuild with a new `FW_FLEET_DOMAINS_REF`;
+a private repo needs the build secret (`GITHUB_TOKEN` or `gh auth login`).
+
 ### 2.3 Trigger the rollout
 
 ```bash

@@ -11,6 +11,9 @@ Reads the domain catalog (``domains.json`` in the build context). Excludes:
     runners; baking them would bloat the image for no fleet benefit.
 Continue-on-error: a domain that fails to clone/install is skipped (it falls
 back to the entrypoint's bind-mount path), so one bad repo can't fail the build.
+Each domain is tried BAKE_ATTEMPTS times first, and every miss is written to
+/etc/afl-bake-failures, which `fw fleet rollout` reads before switching the
+fleet to the image.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import base64
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 CV_EXTRAS = {"detect", "enhance", "matte"}  # markers of heavy CV (torch/opencv) domains
@@ -41,6 +45,16 @@ BAKED_LIST = Path("/etc/afl-baked-domains")
 # the same domain, in the same tag. FW_FLEET_DOMAINS_REF busts the cache but does
 # not PIN a commit, so nothing prevented it and nothing reported it.
 COMMITS_LIST = Path("/etc/afl-domain-commits")
+# A clone or pip install can fail for a reason that is gone seconds later (a
+# dropped connection to GitHub or PyPI). Continue-on-error then ships an image
+# WITHOUT that domain. Measured 2026-12-09: cancer and euclid were cloned but
+# their `pip install` failed in one build, the image shipped without them, and
+# the generalist runner (which serves both) crash-looped on it with "not baked
+# into this image"; the same install succeeded when re-run in that image. So
+# each domain gets a few attempts before it is recorded as not baked. A private
+# repo with no build secret fails every attempt, which costs seconds.
+BAKE_ATTEMPTS = 3
+BAKE_BACKOFF_S = (10, 30)
 
 
 def _read_token() -> str | None:
@@ -93,6 +107,38 @@ def _clone(repo: str, dest: str, token: str | None) -> None:
     print(f"  (used the build secret for {repo})", flush=True)
 
 
+def _bake_one(name: str, repo: str, dest: str, spec: str, token: str | None) -> None:
+    """Clone, install and stamp one domain, retrying the whole sequence.
+
+    Each attempt starts from an empty ``dest``: git refuses to clone into a
+    non-empty directory, so a retry over a half-done attempt would fail for the
+    wrong reason. Raises the last CalledProcessError if every attempt fails.
+    """
+    for attempt in range(1, BAKE_ATTEMPTS + 1):
+        subprocess.run(["rm", "-rf", dest, f"{dest}.commit"], check=False)
+        try:
+            _clone(repo, dest, token)
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-e", spec], check=True
+            )
+            subprocess.run(
+                ["sh", "-c", f"cd {dest} && git rev-parse HEAD > {dest}.commit && rm -rf .git"],
+                check=True,
+            )
+            return
+        except subprocess.CalledProcessError as e:
+            if attempt == BAKE_ATTEMPTS:
+                raise
+            wait = BAKE_BACKOFF_S[min(attempt, len(BAKE_BACKOFF_S)) - 1]
+            print(
+                f"  attempt {attempt}/{BAKE_ATTEMPTS} for {name} failed (rc={e.returncode}); "
+                f"retrying in {wait}s",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(wait)
+
+
 def main() -> int:
     catalog = json.loads(Path("domains.json").read_text())
     domains = catalog.get("domains", catalog)
@@ -129,14 +175,7 @@ def main() -> int:
         dest = f"/opt/{repo}"
         spec = f"{dest}[{','.join(extras)}]" if extras else dest
         try:
-            _clone(repo, dest, token)
-            subprocess.run(
-                [sys.executable, "-m", "pip", "install", "--no-cache-dir", "-e", spec], check=True
-            )
-            subprocess.run(
-                ["sh", "-c", f"cd {dest} && git rev-parse HEAD > {dest}.commit && rm -rf .git"],
-                check=True,
-            )
+            _bake_one(name, repo, dest, spec, token)
             baked.append(name)
             commits[name] = Path(dest + ".commit").read_text().strip()
             print(

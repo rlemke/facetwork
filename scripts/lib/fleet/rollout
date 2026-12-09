@@ -119,6 +119,7 @@ MONGO="${FW_MONGODB_URL:-mongodb://afl-mongodb:27017}"
 # it means something is actually wrong.
 DRY=0 TIMEOUT=900 STAGGER=0 STAGGER_BEST_EFFORT=0
 PULL_TIMEOUT="${FW_FLEET_STAGGER_PULL_TIMEOUT:-300}"
+ALLOW_UNBAKED=0
 HOST_ARGS=()
 _STAGGER_REMOTE_FAILED=""
 
@@ -170,7 +171,8 @@ while [ $# -gt 0 ]; do
         --stagger) STAGGER=1; shift ;;
         --stagger-best-effort) STAGGER=1; STAGGER_BEST_EFFORT=1; shift ;;
         --host) HOST_ARGS+=("$2"); shift 2 ;;
-        -h|--help) echo "Usage: fw fleet rollout [--dry] [--stagger|--stagger-best-effort [--host user@host]...] [--mongo URL] [--platform P] [--timeout SEC]"; exit 0 ;;
+        --allow-unbaked) ALLOW_UNBAKED=1; shift ;;
+        -h|--help) echo "Usage: fw fleet rollout [--dry] [--stagger|--stagger-best-effort [--host user@host]...] [--mongo URL] [--platform P] [--timeout SEC] [--allow-unbaked]"; exit 0 ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -362,6 +364,27 @@ if [ -x "$(dirname "${BASH_SOURCE[0]}")/verify-domain-parity" ]; then
     fi
 fi
 if [ "$_vrc" = 1 ]; then exit 1; fi
+# Every catalogued domain baked? The bake is continue-on-error and records its
+# misses in /etc/afl-bake-failures; before this check nothing read that file, so
+# an image missing cancer + euclid (a passing pip failure, 2026-12-09) rolled out
+# "converged" and the generalist runner crash-looped on it. A miss is FATAL here
+# (the fleet keeps its current image) unless --allow-unbaked; could-not-verify
+# is a warning, so an unreachable registry cannot block a deploy.
+echo "=== every catalogued domain baked? ==="
+if _bounded "$PULL_TIMEOUT" "$FW_LIB/fleet/verify-baked" "$NEW_IMAGE" "$PLATFORM"; then
+    :
+else
+    _bkrc=$?
+    if [ "$_bkrc" = 1 ] && [ "$ALLOW_UNBAKED" != 1 ]; then
+        echo "ERROR: domains missing from $TAG — NOT flipping fleet_config." >&2
+        echo "       Pass --allow-unbaked to roll it out anyway." >&2
+        exit 1
+    elif [ "$_bkrc" = 1 ]; then
+        echo "  WARN: --allow-unbaked: rolling out an image with domains missing" >&2
+    else
+        echo "  WARN: could not verify the baked domains (exit $_bkrc) — continuing" >&2
+    fi
+fi
 if [ "$_vrc" = 2 ]; then
     # A bare `[ … ] && echo` returns 1 when the test is false, which under
     # `set -e` silently kills the script — exactly what it did on first run.

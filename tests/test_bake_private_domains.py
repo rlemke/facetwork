@@ -9,6 +9,7 @@ that makes it bake, and the reporting that makes a miss impossible to overlook.
 import importlib.util
 import pathlib
 import subprocess
+import sys
 
 import pytest
 
@@ -115,6 +116,49 @@ def test_partial_clone_is_cleared_before_the_retry(monkeypatch):
     monkeypatch.setattr(b.subprocess, "run", fake_run)
     b._clone("fwh_x", "/opt/fwh_x", "tok")
     assert ["rm", "-rf", "/opt/fwh_x"] in calls
+
+
+def test_a_passing_install_failure_is_retried(monkeypatch):
+    """2026-12-09: one failed `pip install` left cancer + euclid out of an image
+    whose re-run of the same install succeeded. A domain gets several attempts,
+    each from an empty directory."""
+    pip_calls = []
+
+    def fake_run(cmd, **kw):
+        if cmd[:3] == [sys.executable, "-m", "pip"]:
+            pip_calls.append(cmd)
+            if len(pip_calls) == 1:
+                raise subprocess.CalledProcessError(1, cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    b = _bake()
+    monkeypatch.setattr(b.subprocess, "run", fake_run)
+    monkeypatch.setattr(b.time, "sleep", lambda s: None)
+    b._bake_one("x", "fwh_x", "/opt/fwh_x", "/opt/fwh_x", None)
+    assert len(pip_calls) == 2
+
+
+def test_a_domain_that_always_fails_is_still_reported(monkeypatch):
+    def fake_run(cmd, **kw):
+        if cmd[:3] == [sys.executable, "-m", "pip"]:
+            raise subprocess.CalledProcessError(1, cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    b = _bake()
+    monkeypatch.setattr(b.subprocess, "run", fake_run)
+    monkeypatch.setattr(b.time, "sleep", lambda s: None)
+    with pytest.raises(subprocess.CalledProcessError):
+        b._bake_one("x", "fwh_x", "/opt/fwh_x", "/opt/fwh_x", None)
+
+
+def test_rollout_refuses_an_image_with_unbaked_domains():
+    """The failures file was written but nothing read it, so such an image
+    rolled out as converged and the generalist crash-looped on it."""
+    src = (REPO / "scripts/lib/fleet/rollout").read_text()
+    assert "fleet/verify-baked" in src and "--allow-unbaked" in src
+    check = (REPO / "scripts/lib/fleet/verify-baked").read_text()
+    assert "/etc/afl-bake-failures" in check
+    assert src.index("fleet/verify-baked") < src.index("=== local pre-pull")
 
 
 def test_a_skipped_domain_is_recorded_not_just_warned():

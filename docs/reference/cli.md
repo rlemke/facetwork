@@ -121,6 +121,7 @@ list on the command line; run a command with `--help` for its options).
 | `fw fleet rollout` | build+push the runner image at HEAD, point fleet_config at it, wait for converge |
 | `fw fleet router` | per-region GraphHopper routers: add/remove/list/wait (placed by fleet-agents) |
 | `fw fleet scale` | set the central osm-geocoder replica count (fleet_config); agents reconcile |
+| `fw fleet verify-baked` | refuse an image in which a catalogued domain failed to bake (reads `/etc/afl-bake-failures` from every platform; exit 0/1/2). `fw fleet rollout` runs it before switching the fleet; `--allow-unbaked` overrides |
 | `fw fleet secret` | manage encrypted MinIO creds in fleet_config (gen-key/set/show) |
 | `fw fleet servers` | server catalog (servers.json) — list machines + live-resolved IPs; --env/--infra-name/--resolve/--service-host/--container-ip; --push distributes it |
 | `fw fleet set` | set the central fleet_config (forwards to the fleet config admin) |

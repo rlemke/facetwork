@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# fw-summary: refuse an image in which a catalogued domain failed to bake
+#
+# docker/bake-domains.py is continue-on-error on purpose: one bad repo must not
+# fail a 30-domain build. It records each miss in /etc/afl-bake-failures. That
+# file was written but nothing read it, so an image missing domains rolled out
+# as "converged". Measured 2026-12-09: a passing pip failure left cancer and
+# euclid out of one image, and the generalist runner, which serves both, then
+# crash-looped on every host it ran on ("not baked into this image").
+#
+# Reads the file out of EVERY platform of the tag (each architecture bakes
+# separately, so one can miss a domain the other has) with `docker create` +
+# `docker cp`, which does not run the image.
+#
+# Usage: fw fleet verify-baked IMAGE [PLATFORMS]   (PLATFORMS: comma list,
+#        default linux/amd64,linux/arm64)
+# Exit: 0 nothing missing · 1 domains missing · 2 could not verify.
+set -uo pipefail
+
+IMAGE="${1:-}"
+PLATFORMS="${2:-linux/amd64,linux/arm64}"
+[ -z "$IMAGE" ] && { echo "usage: fw fleet verify-baked IMAGE [PLATFORMS]" >&2; exit 2; }
+
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+missing=0
+for p in ${PLATFORMS//,/ }; do
+    if ! docker pull -q --platform "$p" "$IMAGE" >/dev/null 2>&1; then
+        echo "  $p: could not pull $IMAGE" >&2; exit 2
+    fi
+    cid="$(docker create --platform "$p" "$IMAGE" true 2>/dev/null)" || { echo "  $p: could not create" >&2; exit 2; }
+    out="$TMP/$(echo "$p" | tr / _)"
+    if docker cp "$cid:/etc/afl-bake-failures" "$out" >/dev/null 2>&1 && [ -s "$out" ]; then
+        missing=1
+        echo "  $p: NOT BAKED: $(tr '\n' ' ' < "$out")"
+    else
+        echo "  $p: every catalogued domain baked"
+    fi
+    docker rm -f "$cid" >/dev/null 2>&1
+done
+# A foreign-platform pull can leave the local tag pointing at that platform;
+# put this host's own variant back so a later `docker run` here is native.
+docker pull -q "$IMAGE" >/dev/null 2>&1 || true
+
+if [ "$missing" = 1 ]; then
+    echo "  Runners that serve those domains will refuse to start on this image." >&2
+    echo "  Usually a passing network error during the bake: rebuild with a new" >&2
+    echo "  FW_FLEET_DOMAINS_REF. A PRIVATE repo needs the build secret (GITHUB_TOKEN" >&2
+    echo "  or \`gh auth login\`). The build log has the error after 'could not bake'." >&2
+    exit 1
+fi
+exit 0

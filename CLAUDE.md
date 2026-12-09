@@ -31,7 +31,7 @@ fw db postgis vacuum          # nested groups work
 Groups: **`install`** (toolchain/venv/examples/**check**) · **`single`** (local dev stack:
 up/down/rebuild) · **`db`** (mongo/postgres/import-pg/check + `postgis` subgroup) ·
 **`runner`** (start/stop/drain/list/**scale**) · **`fleet`** (status/get/set/secret/
-agent/**rollout**/**agent-image**/**scale**/**registry-setup**/**allow-restart**/**router**/rolling-deploy/simulate) · **`ffl`**
+agent/**rollout**/**verify-baked**/**agent-image**/**scale**/**registry-setup**/**allow-restart**/**router**/rolling-deploy/simulate) · **`ffl`**
 (compile/run/publish/seed/scaffold/catalog/**bake-envs**/**lsp**/**approvals**/**approve**/**reject**) · **`maint`** (disk-guard/**disk-recover**/repair-workflow/
 terminate-workflow/cache-index/**purge-servers**/**dead-letters**/**unsatisfiable**/**workflow-stats**/task-liveness/backup-mongo/path-check) · **`svc`** (dashboard/mcp/grafana/maps/**selfcheck**/**osm-report**/**stocks-snapshot**/**tess-update**/**nfl-update**/**sports-update**/**airisk-update**/**osm-extracts**/**osm-replicate**/**osm-watchdog**/**osm-admin-regen**) ·
 **`util`** (check-doc-links/**site-scan**/serve-map/thesis-pdf/**memory-sync**/**gen-compose**/**ffl-audit**) ·
