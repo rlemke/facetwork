@@ -198,6 +198,40 @@ def create_server(
                 },
             ),
             Tool(
+                name="fw_rerun_step",
+                description=(
+                    "Re-run From Here: reset a step (any state, including "
+                    "Complete) to run again, DELETE the steps that depend on "
+                    "it, and reset every terminal ancestor so the blocks "
+                    "above it finish again. Use after changing data or "
+                    "handler code, and to fill a gap left by 'foreach … "
+                    "partial into NAME': re-run the failed iteration's step "
+                    "and NAME is recomputed and the += aggregate rebuilt "
+                    "(fw_retry_step re-runs the step but changes nothing the "
+                    "run reports). Refuses if a dependent step's task is "
+                    "RUNNING (returns the blockers); force=true deletes them "
+                    "anyway. Same operation as the dashboard's Re-run From Here."
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "step_id": {
+                            "type": "string",
+                            "description": "ID of the step to re-run",
+                        },
+                        "force": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Delete dependents even if their tasks are RUNNING. "
+                                "Their handlers are left with no step to write to."
+                            ),
+                        },
+                    },
+                    "required": ["step_id"],
+                },
+            ),
+            Tool(
                 name="fw_retry_step",
                 description=(
                     "Reset a single errored step to EventTransmit so the "
@@ -207,7 +241,10 @@ def create_server(
                     "completion, use fw_repair_workflow — it diagnoses and "
                     "fixes multiple issues in one pass. By default refuses "
                     "if the step's task is RUNNING (would race with the "
-                    "in-flight handler); pass force=true to override."
+                    "in-flight handler); pass force=true to override. "
+                    "Resets only ERRORED ancestors, so it cannot fill a gap "
+                    "in a run that COMPLETED (a 'foreach … partial into' "
+                    "iteration): use fw_rerun_step for that."
                 ),
                 inputSchema={
                     "type": "object",
@@ -494,8 +531,10 @@ def create_server(
                     "is_event} so you can discover composable primitives by intent — "
                     "e.g. 'what operates on a GeoJSON path?', 'what extracts amenities?', "
                     "'reverse geocode' — instead of guessing facet names. Indexes the "
-                    "deployed/seeded library by default; pass `source` to index FFL you "
-                    "are authoring. Filter by namespace (prefix) and kind."
+                    "deployed/seeded library plus the built-in fw.* facets (fw.file, "
+                    "fw.http, fw.archive, fw.exec, fw.compare, fw.provenance, fw.list, "
+                    "fw.human), which need no handler, by default; pass `source` to "
+                    "index FFL you are authoring. Filter by namespace (prefix) and kind."
                 ),
                 inputSchema={
                     "type": "object",
@@ -673,6 +712,8 @@ def create_server(
             return _tool_list_approvals(arguments, _get_store)
         elif name == "fw_retry_step":
             return _tool_retry_step(arguments, _get_store)
+        elif name == "fw_rerun_step":
+            return _tool_rerun_step(arguments, _get_store)
         elif name == "fw_resume_workflow":
             return _tool_resume_workflow(arguments, _get_store)
         elif name == "fw_manage_runner":
@@ -1046,6 +1087,25 @@ def _tool_retry_step(
             evaluator = Evaluator(store)
             evaluator.retry_step(step_id)
             result = {"success": True, "forced": bool(force and task_was_running)}
+    except Exception as e:
+        result = {"success": False, "error": str(e)}
+    return [TextContent(type="text", text=json.dumps(result, default=str))]
+
+
+def _tool_rerun_step(
+    arguments: dict[str, Any],
+    get_store: Any,
+) -> list[TextContent]:
+    """Re-run From Here — the dashboard's operation, via the shared helper."""
+    step_id = arguments.get("step_id", "")
+    force = bool(arguments.get("force", False))
+    try:
+        from facetwork.runtime.rerun import StepNotFound, rerun_step
+
+        try:
+            result = rerun_step(get_store(), step_id, force=force)
+        except StepNotFound:
+            result = {"success": False, "error": f"step {step_id!r} not found"}
     except Exception as e:
         result = {"success": False, "error": str(e)}
     return [TextContent(type="text", text=json.dumps(result, default=str))]
@@ -1629,9 +1689,16 @@ def _tool_capabilities(arguments: dict[str, Any], get_store: Any) -> list[TextCo
             caps = index_program(emit_dict(parse(source)))
             corpus = "source"
         else:
+            from facetwork.builtin_ffl import builtin_declarations
+
             flows = get_store().get_all_flows()
+            # The shipped fw.* facets first: they are ambient (every runner
+            # serves them, no flow has to be seeded), so they are always part
+            # of the library. Without them a search for "join" found only the
+            # domain handlers that fw.list.Join exists to replace.
             caps = index_programs(
-                [f.compiled_ast for f in flows if getattr(f, "compiled_ast", None)]
+                [{"declarations": list(builtin_declarations())}]
+                + [f.compiled_ast for f in flows if getattr(f, "compiled_ast", None)]
             )
             corpus = "library"
 

@@ -453,7 +453,7 @@ The MCP server exposes FFL compiler and runtime as tools for LLM agents:
 python -m facetwork.mcp              # stdio transport
 ```
 
-**Tools:** `fw_compile`, `fw_validate`, `fw_execute_workflow`, `fw_continue_step`, `fw_resume_workflow`, `fw_manage_runner`
+**Tools:** `fw_compile`, `fw_validate`, `fw_execute_workflow`, `fw_continue_step`, `fw_resume_workflow`, `fw_manage_runner`, `fw_retry_step`, `fw_rerun_step` (Re-run From Here), `fw_repair_workflow`, `fw_list_approvals`, `fw_list_handlers`, `fw_describe_handler`, `fw_manage_handlers`, `fw_postgis_query`, `fw_capabilities` (facet search, built-in `fw.*` facets included), `fw_catalog_search`, `fw_catalog_match`, `fw_catalog_get`, `fw_catalog_save`, `fw_catalog_publish`, `fw_catalog_run`
 
 **Resources:** `fw://runners`, `fw://runners/{id}`, `fw://steps/{id}`, `fw://flows`, `fw://servers`, `fw://tasks`
 

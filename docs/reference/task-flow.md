@@ -212,6 +212,14 @@ processes touching the same step are kept apart by a version number on the
 step (an optimistic concurrency check), not by a lock
 ([runtime-impl.md §17.5.3](runtime-impl.md#1753-per-step-processing-process_single_step-v0450)).
 
+A run is marked completed only when its root step is complete AND none of its
+tasks is still in flight. `dead_letter` counts as finished there: a workflow can
+complete with a dead-lettered task (a failure handled by `catch`, or an
+iteration recorded by `foreach … partial`), and before 2026-12-09 such a run
+read `running` until the periodic finalisation pass, ~15 min later. The runner
+that dead-letters a task also tries to finish the run, because another runner
+may have completed the workflow before that save landed.
+
 ---
 
 ## 6. Claiming

@@ -212,7 +212,8 @@ retry budget on an answer that will not change. Choices beyond §2:
   `missing` and the `+=` aggregate keep their old values. **Re-run From Here
   on the failed step does work**: it resets every terminal ancestor, so the
   foreach finishes again, `missing` is recomputed and the aggregate rebuilt
-  (tested). Making it work needed one capture fix, which applies to any
+  (tested). An agent does the same through the `fw_rerun_step` MCP tool,
+  which calls the dashboard's implementation (`facetwork/runtime/rerun.py`). Making it work needed one capture fix, which applies to any
   fan-out: a `+=` aggregate is now REBUILT from all the yields on each
   capture instead of appended to, and iteration sub-blocks are merged after
   the top-level blocks. Before that, re-running one step of a completed

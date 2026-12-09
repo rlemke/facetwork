@@ -149,7 +149,9 @@ NL → facet must be *reliable*, not guesswork. Two pieces:
    (`emit_dict` / a flow's stored `compiled_ast`), so it needs no separate registry. Exposed as the
    facet-level analogue of `fw_catalog_search`: `fw_capabilities(query, namespace, kind, source?)`
    ranks facets by intent over free text + param/return types. It indexes the deployed/seeded
-   library by default, or a `source` snippet you're authoring. Proven over the 813-facet osm
+   library plus the shipped built-in `fw.*` facets by default, or a `source` snippet you're
+   authoring. (The built-ins were missing until 2026-12-09: they are ambient, so no stored flow
+   carries them, and "join" found `census.Summary.JoinGeo` instead of `fw.list.Join`.) Proven over the 813-facet osm
    library: "dissolve features by group" → `osm.Transform.Dissolve`, "reverse geocode coordinates"
    → `osm.geocode.ReverseGeocode`, "buffer service area" → `osm.Spatial.Buffer`, namespace-filtered
    "within distance" → the `osm.Spatial` distance verbs. The index also carries **effect** (`pure` /
