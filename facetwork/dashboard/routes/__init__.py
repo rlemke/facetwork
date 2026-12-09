@@ -42,6 +42,7 @@ def register_routes(app: FastAPI) -> None:
     from .monitoring.servers import router as servers_router
     from .monitoring.sources import router as sources_router
     from .v3.admin import router as v3_admin_router
+    from .v3.approvals import router as v3_approvals_router
     from .v3.data import router as v3_data_router
     from .v3.filters import router as v3_filters_router
     from .v3.fleet import router as v3_fleet_router
@@ -66,6 +67,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(api_router)
     app.include_router(catalog_router)
     app.include_router(v3_workflow_router)
+    app.include_router(v3_approvals_router)
     app.include_router(v3_fleet_router)
     app.include_router(v3_servers_router)
     app.include_router(v3_handlers_router)

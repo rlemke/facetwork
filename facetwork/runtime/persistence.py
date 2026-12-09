@@ -18,6 +18,7 @@ The Evaluator MUST NOT directly access the database.
 All persistence operations are performed through this API.
 """
 
+import threading
 from abc import abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -79,6 +80,10 @@ def is_stale_event_task(
     if step_state != StepState.EVENT_TRANSMIT:
         return True
     return max(done) >= (step_last_modified or 0)
+
+
+# Serialises the in-process default of decide_pending_task (MemoryStore).
+_DECIDE_LOCK = threading.Lock()
 
 
 @dataclass
@@ -581,6 +586,39 @@ class PersistenceAPI(Protocol):
             The most recent task for the step, or None if not found
         """
         ...
+
+    def decide_pending_task(
+        self,
+        task_id: str,
+        name: str,
+        *,
+        state: str,
+        data_key: str,
+        value: dict,
+        now_ms: int,
+        error: dict | None = None,
+    ) -> bool:
+        """Atomically move a PENDING task named ``name`` to ``state``, storing
+        ``value`` at ``data[data_key]``. True only for the one caller that won.
+
+        Used by human approval (``facetwork.runtime.approvals``): a decision is
+        a fence on the task, so two deciders cannot both win. This default is
+        atomic within one process only; database backends override it with a
+        single conditional update.
+        """
+        with _DECIDE_LOCK:
+            task = self.get_task(task_id)
+            if task is None or task.name != name or task.state != "pending":
+                return False
+            data = dict(task.data) if isinstance(task.data, dict) else {}
+            data[data_key] = value
+            task.data = data
+            task.state = state
+            task.updated = now_ms
+            if error is not None:
+                task.error = error
+            self.save_task(task)
+            return True
 
     def has_active_task_for_step(self, step_id: str) -> bool:
         """Return True if any task for ``step_id`` is pending or running.

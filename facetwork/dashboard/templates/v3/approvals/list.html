@@ -1,0 +1,68 @@
+{% extends "v3/base.html" %}
+{% block title %}Approvals · Facetwork{% endblock %}
+
+{% block head_extra %}
+<style>
+.segtabs{display:inline-flex;gap:2px;background:var(--surface-2);border:1px solid var(--border);border-radius:9px;padding:2px}
+.segtabs a{display:flex;align-items:center;gap:.4rem;padding:.4rem .7rem;border-radius:7px;text-decoration:none;color:var(--text-2);font:600 12px var(--sans)}
+.segtabs a.active{background:var(--surface-3);color:var(--text)}
+.segtabs a .n{font:600 10px/1 var(--mono);color:var(--muted);background:var(--surface);padding:.12rem .3rem;border-radius:20px}
+.note{font:500 12px var(--sans);color:var(--muted);margin:.6rem 0}
+.tbl{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden;margin-top:.6rem}
+.arow{display:grid;grid-template-columns:1.6fr 1fr 90px 120px 16px;gap:.8rem;align-items:center;padding:.6rem .9rem;border-bottom:1px solid var(--border);font-size:12.5px;text-decoration:none;color:inherit}
+.arow.dec{grid-template-columns:1.6fr 1fr 110px 1fr 120px 16px}
+.arow:last-child{border-bottom:none}a.arow:hover{background:var(--surface-2)}
+.arow.head,.arow.head:hover{font:600 10.5px/1 var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);background:transparent}
+.subj{font-weight:600}.meta{font:500 11px var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{font:600 10.5px var(--mono);padding:.12rem .45rem;border-radius:20px;border:1px solid var(--border)}
+.pill.ok{color:var(--st-complete)}.pill.no{color:var(--st-warning)}.pill.err{color:var(--st-error)}
+.old{color:var(--st-warning)}
+</style>
+{% endblock %}
+
+{% block breadcrumb %}<nav class="crumb"><span class="cur">Approvals</span></nav>{% endblock %}
+
+{% block content %}
+<div class="segtabs">
+  <a href="?tab=pending" class="{% if tab=='pending' %}active{% endif %}">Waiting <span class="n">{{ pending|length }}</span></a>
+  <a href="?tab=decided" class="{% if tab=='decided' %}active{% endif %}">Decided</a>
+</div>
+<p class="note">Steps written as <code>fw.human.Approve</code> wait here until a person decides. {% if can_decide %}You hold the <b>approve</b> right.{% else %}Deciding needs the <b>approve</b> right (Users page); you can still look.{% endif %} From a shell: <code>fw ffl approvals</code>.</p>
+
+{% if tab == 'pending' %}
+  {% if pending %}
+  <div class="tbl">
+    <div class="arow head"><div>Subject</div><div>Workflow</div><div>Waited</div><div>Deadline</div><div></div></div>
+    {% for a in pending %}
+    <a class="arow" href="/v3/approvals/{{ a.id }}">
+      <div><div class="subj">{{ a.subject }}</div>{% if a.approvers %}<div class="meta">approvers: {{ a.approvers|join(', ') }}</div>{% endif %}</div>
+      <div class="meta">{{ a.workflow }}{% if a.submitted_by %} · {{ a.submitted_by }}{% endif %}</div>
+      <div class="meta{% if a.old %} old{% endif %}">{{ a.waited }}</div>
+      <div class="meta">{{ a.deadline or 'none' }}</div>
+      <div>›</div>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="note">Nothing is waiting for a decision.</p>
+  {% endif %}
+{% else %}
+  {% if decided %}
+  <div class="tbl">
+    <div class="arow dec head"><div>Subject</div><div>Workflow</div><div>Outcome</div><div>By</div><div>When</div><div></div></div>
+    {% for a in decided %}
+    <a class="arow dec" href="/v3/approvals/{{ a.id }}">
+      <div><div class="subj">{{ a.subject }}</div>{% if a.decision.comment %}<div class="meta">"{{ a.decision.comment }}"</div>{% endif %}</div>
+      <div class="meta">{{ a.workflow }}</div>
+      <div><span class="pill {% if a.outcome=='approved' %}ok{% elif a.outcome=='rejected' %}no{% else %}err{% endif %}">{{ a.outcome }}</span></div>
+      <div class="meta">{{ a.decision.decided_by }}{% if a.decision.source and a.decision.source != 'dashboard' %} ({{ a.decision.source }}){% endif %}</div>
+      <div class="meta">{{ a.decided_at }}</div>
+      <div>›</div>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="note">No decisions yet.</p>
+  {% endif %}
+{% endif %}
+{% endblock %}

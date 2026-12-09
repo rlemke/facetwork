@@ -44,8 +44,10 @@ STATUS_DELETED = "deleted"
 # boundary. Grant via the Users admin page or by setting ``rights`` on the
 # user document.
 RIGHT_DELETE_RUNS = "delete_runs"
+# Decide fw.human.Approve steps on /v3/approvals (see runtime/approvals.py).
+RIGHT_APPROVE = "approve"
 
-KNOWN_RIGHTS: tuple[str, ...] = (RIGHT_DELETE_RUNS,)
+KNOWN_RIGHTS: tuple[str, ...] = (RIGHT_DELETE_RUNS, RIGHT_APPROVE)
 
 # Stable email of the special "deleted" principal that dangling references are
 # reassigned to on force-delete.

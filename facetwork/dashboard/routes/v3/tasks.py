@@ -73,6 +73,8 @@ def tasks_v3(
                 t.state in ("pending", "running")
                 and nm
                 and not nm.startswith(("fw:execute", "fw:resume"))
+                # Waits for a person, never for a handler (runtime/approvals.py).
+                and nm != "fw.human.Approve"
                 and nm not in dispatchable
             ):
                 unmatched.add(t.uuid)

@@ -34,6 +34,71 @@ def _now_ms() -> int:
 _MAX_RESUME_ROUNDS = 5
 
 
+def _replay_decided_approvals(
+    store: Any, workflow_id: str, runner_id: str, *, dry_run: bool
+) -> int:
+    """Apply stored approval decisions to steps still waiting for them."""
+    if not workflow_id:
+        return 0
+    from . import approvals
+
+    try:
+        docs = [
+            d
+            for d in approvals._approval_docs(store, ("completed", "failed"))
+            if d.get("workflow_id") == workflow_id
+        ]
+    except approvals.ApprovalError:
+        return 0
+    waiting = []
+    for d in docs:
+        step = store.get_step(d.get("step_id", ""))
+        data = d.get("data") if isinstance(d.get("data"), dict) else {}
+        if (
+            step is not None
+            and step.state == "state.EventTransmit"
+            and data.get(approvals.DECISION_KEY)
+            # Decided after the step's last write (later = a deliberate reset).
+            and int(data[approvals.DECISION_KEY].get("decided_at") or 0)
+            >= (getattr(step, "last_modified", 0) or 0)
+            # Already replayed, resume queued: the runners finish it.
+            and not approvals._resume_queued(store, step.id)
+        ):
+            waiting.append(d)
+    if dry_run or not waiting:
+        return len(waiting)
+
+    runner_doc = store._db.runners.find_one({"uuid": runner_id}) if hasattr(store, "_db") else None
+    workflow_ast = (runner_doc or {}).get("workflow_ast") or None
+    program_ast = (runner_doc or {}).get("compiled_ast")
+    workflow_name = ((runner_doc or {}).get("workflow") or {}).get("name", "")
+
+    from .evaluator import Evaluator
+
+    evaluator = Evaluator(persistence=store)
+    n = 0
+    for d in waiting:
+        outcome = approvals.replay(
+            store, d["uuid"], evaluator, workflow_ast=workflow_ast, program_ast=program_ast
+        )
+        if outcome == "failed" and workflow_ast:
+            try:
+                evaluator.resume_step(
+                    workflow_id,
+                    d["step_id"],
+                    workflow_ast,
+                    program_ast,
+                    runner_id=runner_id,
+                    qualified_workflow_name=workflow_name,
+                )
+            except Exception:  # noqa: BLE001 — the stuck-step sweep resumes it later
+                logger.warning("Repair: resume after approval timeout failed", exc_info=True)
+        if outcome in ("applied", "failed"):
+            n += 1
+            logger.info("Repair: replayed approval %s (%s)", d["uuid"][:12], outcome)
+    return n
+
+
 def repair_workflow(
     store: Any,
     runner_id: str,
@@ -52,6 +117,13 @@ def repair_workflow(
     """
     result = store.repair_workflow(
         runner_id, dry_run=dry_run, stranded_min_age_ms=stranded_min_age_ms
+    )
+    # Check 8: a decided fw.human.Approve whose step still waits (a crash
+    # between the decision and its resume). The inbox lists only PENDING
+    # approvals, so without this the run would wait for an approval nobody
+    # can give.
+    result["approvals_replayed"] = _replay_decided_approvals(
+        store, result.get("workflow_id", ""), runner_id, dry_run=dry_run
     )
     stranded = result.get("stranded_block_steps") or []
     result["stranded_resumed"] = 0

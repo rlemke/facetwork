@@ -56,6 +56,7 @@ from ..types import generate_id
 logger = logging.getLogger(__name__)
 
 RESUME_TASK_NAME = "fw:resume"
+APPROVE_FACET = "fw.human.Approve"  # handler-less; see facetwork/runtime/approvals.py
 
 
 def _current_time_ms() -> int:
@@ -308,6 +309,8 @@ class RunnerService(BaseRunner):
         self._resume_pending_lock = threading.Lock()
         self._last_reap: int = 0
         self._reap_interval_ms: int = 60000  # check for orphans every 60s
+        self._last_approval_check: int = 0
+        self._approval_interval_ms: int = 60000  # fw.human.Approve deadlines
         self._execution_timeout_ms: int = int(
             os.environ.get("FW_TASK_EXECUTION_TIMEOUT_MS", "900000")
         )  # default 15 minutes
@@ -464,6 +467,7 @@ class RunnerService(BaseRunner):
                     self._maybe_sweep_stuck_steps()
                     self._maybe_finalize_runners()
                     self._maybe_reap_orphaned_tasks()
+                    self._maybe_decide_approval_timeouts()
                     self._maybe_materialize_environments()
                     # Time-based, not every Nth cycle: idle backoff stretches
                     # cycles, and reconciliation is about elapsed time.
@@ -1776,6 +1780,20 @@ class RunnerService(BaseRunner):
             if self._persistence.has_active_task_for_step(step.id):
                 continue
 
+            # A decided approval whose step is still waiting crashed between
+            # the decision and its resume. Replay the STORED decision; creating
+            # a fresh task here would reopen an approval someone already gave.
+            if facet_name == APPROVE_FACET:
+                from .. import approvals
+
+                decided = approvals.decided_task_for_step(
+                    self._persistence, step.id, getattr(step, "last_modified", 0)
+                )
+                if decided:
+                    self._replay_decided_approval(workflow_id, step.id, task_id=decided)
+                    continue
+                # No unapplied decision: a reset step gets a fresh approval below.
+
             # A dead-lettered task means this step's work was permanently
             # abandoned (retries exhausted). Do NOT recreate a fresh
             # retry_count=0 task — _dead_letter_overdue leaves the step at
@@ -2058,6 +2076,55 @@ class RunnerService(BaseRunner):
         # Update runner state on terminal status
         if result.status in (ExecutionStatus.COMPLETED, ExecutionStatus.ERROR):
             self._update_runner_terminal_state(workflow_id, result.status)
+
+    def _maybe_decide_approval_timeouts(self) -> None:
+        """Decide ``fw.human.Approve`` steps whose deadline has passed.
+
+        Runs with the orchestration sweeps (a handler-only runner leaves it to
+        them). Every runner may race on the same approval; the task fence in
+        ``approvals.decide_timeouts`` admits one.
+        """
+        if not self._config.runs_stuck_step_sweep():
+            return
+        now = _current_time_ms()
+        if now - self._last_approval_check < self._approval_interval_ms:
+            return
+        self._last_approval_check = now
+        from .. import approvals
+
+        try:
+            decided = approvals.decide_timeouts(self._persistence, now_ms=now)
+        except Exception:
+            logger.warning("Approval timeout check failed", exc_info=True)
+            return
+        for task_id, step_id, outcome in decided:
+            if outcome != "fail":
+                continue  # a rejection queued its own fw:resume
+            step = self._persistence.get_step(step_id)
+            if step is not None:
+                self._replay_decided_approval(step.workflow_id, step_id, task_id=task_id)
+
+    def _replay_decided_approval(self, workflow_id: str, step_id: str, task_id: str = "") -> None:
+        """Apply a stored approval decision to its waiting step (see approvals.replay)."""
+        from .. import approvals
+
+        try:
+            if not task_id:
+                return
+            outcome = approvals.replay(
+                self._persistence,
+                task_id,
+                self._evaluator,
+                workflow_ast=self._ast_cache.get(workflow_id)
+                or self._load_workflow_ast(workflow_id),
+                program_ast=self._get_program_ast(workflow_id),
+            )
+            if outcome == "failed":
+                self._resume_workflow_for_step(workflow_id, step_id)
+            if outcome in ("applied", "failed"):
+                logger.info("Approval %s: stored decision replayed (%s)", task_id[:12], outcome)
+        except Exception:
+            logger.warning("Approval replay failed for step %s", step_id[:12], exc_info=True)
 
     def _resume_workflow_for_step(self, workflow_id: str, step_id: str) -> None:
         """Resume a workflow scoped to a single completed step.

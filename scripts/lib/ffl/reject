@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# fw-summary: reject a waiting fw.human.Approve step (the workflow sees approved = false)
+#
+# fw.human.Approve steps wait, as pending tasks nobody claims, until a person
+# decides. This lists and decides them from a shell; the dashboard's
+# /v3/approvals page does the same with the `approve` right.
+# See docs/architecture/ffl-human-approval.md.
+#
+# Usage:
+#   fw ffl reject ID [-m COMMENT]    # a rejection is a value: the run branches, it does not fail
+source "$(dirname "${BASH_SOURCE[0]}")/../_helpers/_bootstrap.sh"
+source "$FW_LIB/_helpers/_env.sh"
+set -uo pipefail
+
+PY="$FW_ROOT/.venv/bin/python3"; [ -x "$PY" ] || PY="$FW_ROOT/.venv/bin/python"
+[ -x "$PY" ] || PY="$(command -v python3 || command -v python)"
+
+case "${1:-}" in -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+exec env PYTHONPATH="$FW_ROOT${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m facetwork.approvals_cli reject "$@"

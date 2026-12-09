@@ -63,6 +63,35 @@ class TaskMixin(_MixinBase):
         docs = self._db.tasks.find({"step_id": step_id})
         return [self._doc_to_task(doc) for doc in docs]
 
+    def decide_pending_task(
+        self,
+        task_id: str,
+        name: str,
+        *,
+        state: str,
+        data_key: str,
+        value: dict,
+        now_ms: int,
+        error: dict | None = None,
+    ) -> bool:
+        """Atomic pending -> ``state`` with ``data[data_key] = value``; see
+        :meth:`PersistenceAPI.decide_pending_task`. One conditional update, so
+        exactly one of any number of concurrent deciders wins."""
+        doc = self._db.tasks.find_one({"uuid": task_id}, {"data": 1})
+        if doc is None:
+            return False
+        update: dict = {"state": state, "updated": now_ms}
+        if isinstance(doc.get("data"), dict):
+            update[f"data.{data_key}"] = value
+        else:
+            update["data"] = {data_key: value}
+        if error is not None:
+            update["error"] = error
+        won = self._db.tasks.find_one_and_update(
+            {"uuid": task_id, "name": name, "state": "pending"}, {"$set": update}
+        )
+        return won is not None
+
     def has_active_task_for_step(self, step_id: str) -> bool:
         """Return True if any task for ``step_id`` is pending or running.
 

@@ -43,6 +43,13 @@ _BUILTIN_MODULES: list[tuple[str, str]] = [
     ("facetwork.handlers.provenance_handlers", "provenance.ffl"),
 ]
 
+# Built-in FFL with NO handler, on purpose. `fw.human.Approve` must never be
+# claimed: its task waits, pending and owned by no one, until a person decides
+# it (facetwork/runtime/approvals.py). Listed here rather than simply left out of
+# _BUILTIN_MODULES so the check below can still catch a shipped FFL file that
+# was forgotten.
+_HANDLERLESS_FFL: tuple[str, ...] = ("human.ffl",)
+
 # Generous relative to the work: a Copy or Hash of a large artifact is legitimate
 # and must not be cut off by a default sized for a quick computation.
 _BUILTIN_TIMEOUT_MS = 600_000
@@ -105,6 +112,17 @@ def declared_facets() -> set[str]:
     return names
 
 
+def unaccounted_builtin_ffl() -> list[str]:
+    """Shipped FFL files that are neither paired with a handler module nor
+    declared handler-less. Non-empty means a file was added and forgotten."""
+    from facetwork.builtin_ffl import builtin_ffl_paths
+
+    known = {ffl for _module, ffl in _BUILTIN_MODULES} | set(_HANDLERLESS_FFL)
+    return sorted(
+        os.path.basename(p) for p in builtin_ffl_paths() if os.path.basename(p) not in known
+    )
+
+
 def register_builtin_handlers(persistence: Any) -> int:
     """Register the framework's own handlers. Idempotent.
 
@@ -118,6 +136,13 @@ def register_builtin_handlers(persistence: Any) -> int:
     import time
 
     from facetwork.runtime.entities import HandlerRegistration
+
+    unaccounted = unaccounted_builtin_ffl()
+    if unaccounted:
+        raise RuntimeError(
+            f"shipped FFL with no handler module and not declared handler-less: {unaccounted} — "
+            "add it to _BUILTIN_MODULES, or to _HANDLERLESS_FFL if nothing may claim it"
+        )
 
     entries = _builtin_entries()
     handlers = {facet: uri for facet, (uri, _t) in entries.items()}

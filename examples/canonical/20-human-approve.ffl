@@ -1,0 +1,49 @@
+// Canonical: durable human approval with the built-in fw.human.Approve.
+//
+// `Approve` stops the workflow until a person decides. The step's task waits,
+// pending and claimed by no runner (the facet has no handler, by design), so
+// nothing needs to run while it waits: minutes or weeks, through restarts,
+// rollouts and `fw mode` switches. A person decides it on the dashboard
+// (/v3/approvals, needs the `approve` right) or from a shell:
+//   fw ffl approvals            # what is waiting
+//   fw ffl approve <id> -m "looks right"
+//   fw ffl reject  <id> -m "wrong county set"
+//
+// A REJECTION IS A VALUE. `approved = false` sends the run down its other
+// branch and the run completes, saying what happened. Only
+// `on_timeout = "fail"` turns silence into an error.
+//
+// GATE WITH A REFERENCE, NOT `after`. The gated step sits inside the `when`
+// case attached to the Approve step, so the compiler sees the dependency and
+// the step cannot start before the decision.
+//
+// The decision is kept: `decided_by`, `decided_at` and `comment` are ordinary
+// returns, and the task records the same, so the run itself is the audit trail.
+//
+//   fw ffl compile --check --primary this.ffl
+
+namespace canonical.approve {
+    use fw.human
+    use fw.file
+
+    workflow PublishNote(
+        text: String = "hello",
+        dest: String = "/tmp/fw-approved-note.txt"
+    ) => (published: Boolean, decided_by: String, comment: String) andThen {
+        gate = fw.human.Approve(
+            subject = "Publish the note",
+            payload = $.text,               // shown to the approver as data, never run
+            timeout_hours = 72,             // then rejected automatically
+            on_timeout = "reject"
+        ) andThen when {
+            // Inside the case, $ is the gate step: its params and its returns.
+            case $.approved => {
+                written = fw.file.WriteText(path = $$.dest, text = $.payload)
+                yield PublishNote(published = true, decided_by = $.decided_by, comment = $.comment)
+            }
+            case _ => {
+                yield PublishNote(published = false, decided_by = $.decided_by, comment = $.comment)
+            }
+        }
+    }
+}

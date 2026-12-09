@@ -154,10 +154,12 @@ def create_server(
                 description=(
                     "Unblock a step waiting in EventBlocked state by supplying "
                     "its result. Use when a step's handler runs out-of-band "
-                    "(e.g. external agent, manual approval) and the workflow "
-                    "needs to be told the result. The result dict's keys must "
-                    "match the facet's declared return attributes. To retry a "
-                    "step that errored, use fw_retry_step instead."
+                    "(e.g. an external agent) and the workflow needs to be told "
+                    "the result. The result dict's keys must match the facet's "
+                    "declared return attributes. To retry a step that errored, "
+                    "use fw_retry_step instead. Refuses fw.human.Approve steps: "
+                    "a person decides those (dashboard /v3/approvals or "
+                    "fw ffl approve/reject); see fw_list_approvals."
                 ),
                 inputSchema={
                     "type": "object",
@@ -172,6 +174,27 @@ def create_server(
                         },
                     },
                     "required": ["step_id"],
+                },
+            ),
+            Tool(
+                name="fw_list_approvals",
+                description=(
+                    "List fw.human.Approve steps waiting for a person: subject, "
+                    "workflow, how long each has waited, its approvers and "
+                    "deadline. LIST ONLY: this server cannot approve or reject. "
+                    "The point of an approval is that the agent proposing the "
+                    "work is not the one allowing it, so tell the user what is "
+                    "waiting and where to decide it (dashboard /v3/approvals, or "
+                    "fw ffl approve <id> / fw ffl reject <id>)."
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "include_decided": {
+                            "type": "boolean",
+                            "description": "Also list recent decisions (who, when, comment)",
+                        },
+                    },
                 },
             ),
             Tool(
@@ -646,6 +669,8 @@ def create_server(
             return _tool_execute_workflow(arguments)
         elif name == "fw_continue_step":
             return _tool_continue_step(arguments, _get_store)
+        elif name == "fw_list_approvals":
+            return _tool_list_approvals(arguments, _get_store)
         elif name == "fw_retry_step":
             return _tool_retry_step(arguments, _get_store)
         elif name == "fw_resume_workflow":
@@ -920,12 +945,68 @@ def _tool_continue_step(
         from facetwork.runtime import Evaluator
 
         store = get_store()
+        from facetwork.runtime.approvals import APPROVE_FACET
+
+        step = store.get_step(step_id)
+        if step is not None and step.facet_name in (APPROVE_FACET, "Approve"):
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(
+                        {
+                            "success": False,
+                            "error": (
+                                "this step is a fw.human.Approve: a person decides it, "
+                                "not this tool. Ask the user to decide it at "
+                                "/v3/approvals or with fw ffl approve/reject."
+                            ),
+                        }
+                    ),
+                )
+            ]
         evaluator = Evaluator(store)
         evaluator.continue_step(step_id, result=result_data)
         result: dict[str, Any] = {"success": True}
     except Exception as e:
         result = {"success": False, "error": str(e)}
     return [TextContent(type="text", text=json.dumps(result, default=str))]
+
+
+def _tool_list_approvals(
+    arguments: dict[str, Any],
+    get_store: Any,
+) -> list[TextContent]:
+    """Pending (and optionally decided) human approvals. Never decides."""
+    import time
+
+    from facetwork.runtime import approvals
+
+    def row(a: Any) -> dict[str, Any]:
+        return {
+            "id": a.task_id,
+            "subject": a.subject,
+            "workflow": a.workflow_name,
+            "workflow_id": a.workflow_id,
+            "submitted_by": a.submitted_by,
+            "waited_hours": round(a.age_hours(), 1),
+            "approvers": a.approvers,
+            "deadline_ms": a.deadline,
+            "decision": a.decision,
+        }
+
+    try:
+        store = get_store()
+        out: dict[str, Any] = {
+            "success": True,
+            "pending": [row(a) for a in approvals.list_pending(store)],
+            "decide_at": "dashboard /v3/approvals, or: fw ffl approve <id> / fw ffl reject <id>",
+            "as_of_ms": int(time.time() * 1000),
+        }
+        if arguments.get("include_decided"):
+            out["decided"] = [row(a) for a in approvals.list_decided(store, limit=50)]
+    except Exception as e:
+        out = {"success": False, "error": str(e)}
+    return [TextContent(type="text", text=json.dumps(out, default=str))]
 
 
 def _tool_retry_step(

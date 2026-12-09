@@ -26,6 +26,7 @@ The sidebar is grouped:
 | — | **Runs** | `/v3/workflows` | All workflow runs grouped by namespace, with **Running / Completed / Failed** tabs and a name filter |
 | — | **Library** | `/v3/flows` | Compiled FFL flows (namespaces/facets/workflows); each row shows when the flow was created |
 | — | **Catalog** | `/v3/catalog` | Reusable, versioned workflows/libraries you can run |
+| — | **Approvals** | `/v3/approvals` | `fw.human.Approve` steps waiting for a person (oldest first) and a **Decided** tab (who, when, comment). Anyone can look; the Approve/Reject buttons need the `approve` right, and the decider recorded is the acting user, never a form value. A second decision is refused and names who decided first. The payload is shown as JSON text, never rendered or opened. See [ffl-human-approval.md](../architecture/ffl-human-approval.md) |
 | — | **Filters** | `/v3/filters` | The global Flow/Workflow filter page (see below) |
 | Infrastructure | **Servers** | `/v3/servers` | Runner processes, health, what they're handling |
 | Infrastructure | **Handlers** | `/v3/handlers` | Registered event-facet handlers |
@@ -130,7 +131,10 @@ Filters are evaluated server-side in
 
 The **Access** group manages identities. Each user has an email, name, teams,
 a default team, and optional **rights** (per-user capability grants — e.g.
-`delete_runs` gates run deletion; granted via a checkbox on the user form).
+`delete_runs` gates run deletion and `approve` gates deciding approvals; both
+granted via checkboxes on the user form). ⚠️ Before the first password exists,
+the acting-as cookie is attribution only, so the `approve` right is a guard rail
+there, not a security boundary — the same as `delete_runs`.
 Teams have a leader and members. These are the same identities used by the run
 form's team tagging and by the global filters' author/runner-user selects.
 

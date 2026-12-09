@@ -1,0 +1,64 @@
+{% extends "v3/base.html" %}
+{% block title %}{{ a.subject }} · Approvals · Facetwork{% endblock %}
+
+{% block head_extra %}
+<style>
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:1rem 1.1rem;margin-top:.8rem}
+.kv{display:grid;grid-template-columns:140px 1fr;gap:.35rem .9rem;font-size:13px}
+.kv .k{font:600 11px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding-top:.15rem}
+pre.payload{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:.7rem;max-height:480px;overflow:auto;font:12px/1.45 var(--mono);white-space:pre-wrap;word-break:break-word}
+.msg{padding:.55rem .8rem;border-radius:8px;border:1px solid var(--border);background:var(--surface-2);font-size:13px;margin-top:.8rem}
+textarea{width:100%;min-height:70px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:.5rem;font:13px var(--sans)}
+.btns{display:flex;gap:.6rem;margin-top:.6rem}
+.btn{padding:.5rem 1rem;border-radius:8px;border:1px solid var(--border);font:600 13px var(--sans);cursor:pointer;background:var(--surface-3);color:var(--text)}
+.btn.ok{background:color-mix(in srgb,var(--st-complete) 22%,transparent);border-color:color-mix(in srgb,var(--st-complete) 50%,transparent)}
+.btn.no{background:color-mix(in srgb,var(--st-warning) 18%,transparent);border-color:color-mix(in srgb,var(--st-warning) 45%,transparent)}
+.note{font:500 12px var(--sans);color:var(--muted)}
+</style>
+{% endblock %}
+
+{% block breadcrumb %}<nav class="crumb"><a href="/v3/approvals">Approvals</a><span class="cur">{{ a.subject }}</span></nav>{% endblock %}
+
+{% block content %}
+{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
+<div class="card">
+  <div class="kv">
+    <div class="k">Subject</div><div><b>{{ a.subject }}</b></div>
+    <div class="k">Run</div><div>{% if a.runner_id %}<a href="/v3/workflows/{{ a.runner_id }}">{{ a.workflow }}</a>{% else %}{{ a.workflow }}{% endif %}{% if a.submitted_by %} · submitted by {{ a.submitted_by }}{% endif %}</div>
+    <div class="k">Waiting since</div><div>{{ a.created }} ({{ a.waited }})</div>
+    <div class="k">Deadline</div><div>{% if a.deadline %}{{ a.deadline }} — then {{ 'the step fails' if a.on_timeout == 'fail' else 'rejected automatically' }}{% else %}none{% endif %}</div>
+    <div class="k">Approvers</div><div>{{ a.approvers|join(', ') if a.approvers else 'anyone with the approve right' }}</div>
+    {% if not a.pending %}
+    <div class="k">Decision</div><div><b>{{ a.outcome }}</b> by {{ a.decision.decided_by }}{% if a.decision.source %} ({{ a.decision.source }}){% endif %}, {{ a.decided_at }}{% if a.decision.comment %}<br>"{{ a.decision.comment }}"{% endif %}</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="note" style="margin-bottom:.4rem">Payload — what is being approved, shown as data. Nothing in it is run or opened.</div>
+  {% if a.payload %}
+    {% if a.payload_long %}<details><summary class="note">{{ a.payload|length }} characters — show</summary><pre class="payload">{{ a.payload }}</pre></details>
+    {% else %}<pre class="payload">{{ a.payload }}</pre>{% endif %}
+  {% else %}<div class="note">(no payload)</div>{% endif %}
+</div>
+
+{% if a.pending %}
+<div class="card">
+  {% if can_decide %}
+  <form method="post" action="/v3/approvals/{{ a.id }}/decide">
+    <label class="note" for="comment">Comment (kept with the decision)</label>
+    <textarea id="comment" name="comment"></textarea>
+    <div class="btns">
+      <button class="btn ok" name="decision" value="approve" type="submit">Approve</button>
+      <button class="btn no" name="decision" value="reject" type="submit">Reject</button>
+    </div>
+    <p class="note">Recorded as <b>{{ me }}</b>. A rejection is a value: the workflow continues down its "not approved" branch.</p>
+  </form>
+  {% elif not has_right %}
+  <p class="note">Deciding needs the <b>approve</b> right — grant it on the Users page. Or from a shell: <code>fw ffl approve {{ a.id[:12] }}</code></p>
+  {% else %}
+  <p class="note">This approval names its approvers, and {{ me or 'you' }} is not one of them.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

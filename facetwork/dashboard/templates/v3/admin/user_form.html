@@ -55,6 +55,7 @@
       <label class="lbl">Rights</label>
       <div class="teamchecks">
         <label><input type="checkbox" name="rights" value="delete_runs"{% if user and 'delete_runs' in (user.rights or []) %} checked{% endif %}> Delete runs <span class="hint">(remove a run and all its steps/tasks/logs)</span></label>
+        <label><input type="checkbox" name="rights" value="approve"{% if user and 'approve' in (user.rights or []) %} checked{% endif %}> Approve <span class="hint">(decide fw.human.Approve steps on the Approvals page)</span></label>
       </div>
     </div>
     <div class="ffield">

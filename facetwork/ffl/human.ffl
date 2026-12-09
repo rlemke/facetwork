@@ -1,0 +1,49 @@
+/** Durable human approval, shipped with Facetwork.
+  *
+  * `Approve` stops a workflow until a person decides, and keeps the decision:
+  *
+  *     gate = fw.human.Approve(subject = "Publish the site",
+  *                             payload = built.manifest) andThen when {
+  *         case $.approved => { pub = Publish(manifest = $.payload) }
+  *         case _ => { }
+  *     }
+  *
+  * **No handler, by design.** The step's task is an ordinary PENDING task that
+  * no runner claims, because no runner has a handler for it. Nothing needs to be
+  * alive while it waits, so it survives restarts, rollouts and `fw mode`
+  * switches. A person decides it from the dashboard (`/v3/approvals`, needs the
+  * `approve` right) or the CLI (`fw ffl approve` / `fw ffl reject`). The
+  * decision is written onto the task with one atomic update, so exactly one
+  * decider wins, and is then applied to the step like an external agent's result.
+  *
+  * **A rejection is a value.** `approved = false` lets the workflow branch with
+  * `when` and finish. Only `on_timeout = "fail"` turns silence into an error.
+  *
+  * See docs/architecture/ffl-human-approval.md.
+  */
+namespace fw.human {
+
+    /** Wait for a person to approve or reject.
+      *
+      * subject        one line, shown in the inbox
+      * payload        what is being approved; shown as JSON, never executed
+      * approvers      user emails or team names allowed to decide; [] = anyone
+      *                allowed at all (dashboard: the `approve` right; CLI: any
+      *                shell with database access, as its git user.email)
+      * timeout_hours  0 = wait for ever
+      * on_timeout     "reject" (approved = false, decided_by = "fw:timeout")
+      *                or "fail" (the step errors)
+      */
+    event facet Approve(
+        subject: String,
+        payload: Json = null,
+        approvers: Json = [],
+        timeout_hours: Int = 0,
+        on_timeout: String = "reject"
+    ) => (
+        approved: Boolean,
+        decided_by: String,
+        decided_at: Long,
+        comment: String
+    )
+}
