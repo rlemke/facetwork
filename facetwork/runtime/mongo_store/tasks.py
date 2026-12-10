@@ -260,6 +260,9 @@ class TaskMixin(_MixinBase):
                 {"next_retry_after": {"$lte": now}},
             ]
         }
+        # A run over its `with Budget(usd = N)` holds its pending tasks
+        # (facetwork/runtime/cost.py); nobody claims them until it is raised.
+        not_held = {"budget_hold": {"$ne": True}}
         default_caps = {
             "provided_environments": provided_environments,
             "known_features": known_features,
@@ -283,7 +286,14 @@ class TaskMixin(_MixinBase):
             {
                 "state": "pending",
                 "task_list_name": self._task_list_filter(tl),
-                "$and": [self._name_filter(names), retry_eligible, env_ok, feat_ok, res_ok],
+                "$and": [
+                    self._name_filter(names),
+                    retry_eligible,
+                    not_held,
+                    env_ok,
+                    feat_ok,
+                    res_ok,
+                ],
             }
             for names, tl, env_ok, feat_ok, res_ok in specs
         ]
@@ -301,7 +311,7 @@ class TaskMixin(_MixinBase):
                     "state": "pending",
                     "kind": "script",
                     "environment_hash": {"$in": list(envs)},
-                    "$and": [retry_eligible, feat_ok, res_ok],
+                    "$and": [retry_eligible, not_held, feat_ok, res_ok],
                 }
             )
         if not pending_branches:
@@ -891,6 +901,7 @@ class TaskMixin(_MixinBase):
                             {"next_retry_after": {"$lte": now}},
                         ]
                     },
+                    {"budget_hold": {"$ne": True}},
                     feat_ok,
                     res_ok,
                 ],
@@ -1097,6 +1108,8 @@ class TaskMixin(_MixinBase):
             # in-memory double also supports. Derived, never authored.
             "requires_dims": sorted(task.requires or {}),
             "placement": dict(getattr(task, "placement", None) or {}),
+            # Written only when set, so a task outside any budget is unchanged.
+            **({"budget_hold": True} if getattr(task, "budget_hold", False) else {}),
         }
 
     def _doc_to_task(self, doc: dict) -> TaskDefinition:
@@ -1132,4 +1145,5 @@ class TaskMixin(_MixinBase):
             required_features=list(doc.get("required_features") or []),
             requires=dict(doc.get("requires") or {}),
             placement=dict(doc.get("placement") or {}),
+            budget_hold=bool(doc.get("budget_hold", False)),
         )

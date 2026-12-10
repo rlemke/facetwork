@@ -59,6 +59,7 @@ class MemoryStore(PersistenceAPI):
 
         # New stores for extended entities
         self._runners: dict[str, RunnerDefinition] = {}
+        self._run_costs: dict[str, dict] = {}
         self._tasks: dict[str, TaskDefinition] = {}
         self._logs: list[LogDefinition] = []
         self._servers: dict[str, ServerDefinition] = {}
@@ -258,9 +259,13 @@ class MemoryStore(PersistenceAPI):
             if str(step.id) not in stale:
                 self.save_step(step)
 
-        # Save created tasks
+        # Save created tasks (held when their run is over its budget)
+        from .cost import is_holdable
+
         for task in changes.created_tasks:
             if task.step_id not in stale:
+                if is_holdable(task.name) and self._run_costs.get(task.runner_id, {}).get("held"):
+                    task.budget_hold = True
                 self.save_task(task)
 
         # Save continuation tasks
@@ -591,6 +596,7 @@ class MemoryStore(PersistenceAPI):
                     and task.task_list_name in tl_set
                     and (env == "" or env in provided)
                     and _fits(task)
+                    and not getattr(task, "budget_hold", False)
                     and (task.next_retry_after == 0 or task.next_retry_after <= now)
                 ):
                     task.state = "running"
@@ -600,6 +606,72 @@ class MemoryStore(PersistenceAPI):
                         task.server_id = server_id
                     return task
             return None
+
+    # Cost ledger — mirrors mongo_store/costs.py.
+
+    def record_run_usage(
+        self,
+        runner_id: str,
+        workflow_id: str,
+        *,
+        model: str,
+        usd: float,
+        tokens: dict,
+        estimated: bool = False,
+    ) -> dict:
+        with self._claim_lock:
+            doc = self._run_costs.setdefault(
+                runner_id, {"runner_id": runner_id, "workflow_id": workflow_id, "usd": 0.0}
+            )
+            doc["usd"] = float(doc.get("usd") or 0.0) + float(usd)
+            doc["calls"] = int(doc.get("calls") or 0) + 1
+            if estimated:
+                doc["estimated_usd"] = float(doc.get("estimated_usd") or 0.0) + float(usd)
+            per = doc.setdefault("by_model", {}).setdefault(model, {"usd": 0.0, "calls": 0})
+            per["usd"] += float(usd)
+            per["calls"] += 1
+            for name, value in (tokens or {}).items():
+                doc[name] = int(doc.get(name) or 0) + int(value or 0)
+                per[name] = int(per.get(name) or 0) + int(value or 0)
+            return {**doc, "by_model": {k: dict(v) for k, v in doc["by_model"].items()}}
+
+    def get_run_cost(self, runner_id: str) -> dict | None:
+        doc = self._run_costs.get(runner_id)
+        return dict(doc) if doc else None
+
+    def set_run_budget_state(
+        self,
+        runner_id: str,
+        *,
+        held: bool | None = None,
+        held_at_usd: float | None = None,
+        budget_usd: float | None = None,
+    ) -> None:
+        with self._claim_lock:
+            doc = self._run_costs.setdefault(runner_id, {"runner_id": runner_id, "usd": 0.0})
+            if held is not None:
+                doc["held"] = bool(held)
+            if held_at_usd is not None:
+                doc["held_at_usd"] = float(held_at_usd)
+            if budget_usd is not None:
+                doc["budget_usd"] = float(budget_usd)
+
+    def set_run_tasks_held(self, runner_id: str, held: bool) -> int:
+        from .cost import is_holdable
+
+        n = 0
+        with self._claim_lock:
+            for task in self._tasks.values():
+                if task.runner_id != runner_id:
+                    continue
+                if held and task.state == "pending" and is_holdable(task.name):
+                    if not task.budget_hold:
+                        task.budget_hold = True
+                        n += 1
+                elif not held and task.budget_hold:
+                    task.budget_hold = False
+                    n += 1
+        return n
 
     @staticmethod
     def _capability_check(known_features: list[str] | None, resources: dict | None):
@@ -658,6 +730,7 @@ class MemoryStore(PersistenceAPI):
                     and getattr(task, "kind", "") == "script"
                     and getattr(task, "environment_hash", "") in provided
                     and _fits(task)
+                    and not getattr(task, "budget_hold", False)
                     and (task.next_retry_after == 0 or task.next_retry_after <= now)
                 ):
                     task.state = "running"

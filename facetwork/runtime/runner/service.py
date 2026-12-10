@@ -36,6 +36,7 @@ from typing import Any
 
 from ..agent import ToolRegistry
 from ..cancellation import HandlerCancelled
+from ..cost import make_record_usage
 from ..entities import (
     HandledCount,
     RunnerState,
@@ -713,6 +714,15 @@ class RunnerService(BaseRunner):
                 "_set_stage_budget": _set_stage_budget_callback,
                 "_fetch_step": _fetch_step_callback,
                 "_cancellation_check": _cancellation_check,
+                # Cost ledger (cost.py), as RegistryRunner and AgentPoller do.
+                "_record_usage": make_record_usage(
+                    self._persistence,
+                    runner_id=task.runner_id,
+                    workflow_id=task.workflow_id,
+                    step_id=task.step_id,
+                    facet_name=task.name,
+                    step_log=_step_log_callback,
+                ),
                 "_task_uuid": task.uuid,
                 # Step/workflow identity. RegistryRunner and AgentPoller have
                 # always injected these; this builder did not, so a handler that

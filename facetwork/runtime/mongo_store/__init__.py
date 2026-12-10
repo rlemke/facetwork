@@ -20,6 +20,7 @@ It requires the pymongo package to be installed.
 
 from ..persistence import PersistenceAPI
 from .base import BaseMixin, _compute_next_retry_after, _current_time_ms
+from .costs import CostMixin
 from .repair import RepairMixin
 from .runners import RunnerMixin
 from .servers import ServerMixin
@@ -40,6 +41,7 @@ class MongoStore(
     TeamsMixin,
     RepairMixin,
     ServerMixin,
+    CostMixin,
     PersistenceAPI,
 ):
     """MongoDB implementation of the persistence API.

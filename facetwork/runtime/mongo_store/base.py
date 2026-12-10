@@ -311,6 +311,10 @@ class BaseMixin:
             [("facet", 1), ("cpus", 1), ("at", -1)], name="task_timing_facet_index"
         )
 
+        # Per-run cost ledger (cost.py). A NEW collection, so no older image
+        # can disagree about its indexes.
+        self._db.run_costs.create_index("runner_id", unique=True, name="run_cost_runner_index")
+
         # Tasks collection
         tasks = self._db.tasks
         tasks.create_index("uuid", unique=True, name="task_uuid_index")

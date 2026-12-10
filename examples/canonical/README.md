@@ -32,6 +32,7 @@ These files are also exposed via the MCP server at `fw://examples/canonical/`.
 | [`20-human-approve.ffl`](20-human-approve.ffl) | Built-in `fw.human.Approve` — a durable human decision. The step waits, as a task no runner claims, until a person approves or rejects on `/v3/approvals` or with `fw ffl approve/reject`. A rejection is a **value** the run branches on; the gated step sits inside the `when` case, so it cannot start early. |
 | [`21-builtin-list-facets.ffl`](21-builtin-list-facets.ffl) | Built-in `fw.list.*`: `Zip` pairs two lists by position (lists of different length **fail**), `Join` pairs them by key and returns the unmatched items as `left_only` / `right_only`, never dropped. Each pair is `{"left", "right"}`, so a fan-out over pairs reads `$.p.left.url`. |
 | [`22-foreach-partial.ffl`](22-foreach-partial.ffl) | `foreach … partial into NAME [max N]`: a fan-out that finishes with gaps. Each failed iteration becomes a record `{index, item, step, facet, error}` in NAME; `+=` collects only the iterations that worked; every iteration failing, or more than N, still fails. |
+| [`23-run-budget.ffl`](23-run-budget.ffl) | `with Budget(usd = N)` on a workflow: model calls handlers report (`ctx.record_usage`) are priced into one ledger per run; at N the run is **held**, not failed, until `fw ffl budget RUN --usd M` raises it. |
 
 ## Conventions worth noticing
 

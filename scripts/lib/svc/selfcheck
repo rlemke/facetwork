@@ -218,6 +218,7 @@ check)
     # An fw.human.Approve nobody looks at is the dead letter's twin: a run that
     # waits, silently, for ever. Exit 1 only past 24 h; 2 (offline) never alarms.
     run_one "no forgotten approvals"    ./fw ffl approvals --check $MONGO_ARGS
+    run_one "no forgotten budget holds" ./fw ffl budget --check $MONGO_ARGS
 
     # The OSM store report describes the cache; nothing describes the REPORT.
     # A generator that quietly stopped leaves a page that still renders, still

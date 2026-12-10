@@ -758,6 +758,48 @@ class PersistenceAPI(Protocol):
         """
         return None
 
+    # Cost ledger (facetwork/runtime/cost.py). Non-abstract so a store that
+    # predates it keeps working: it records nothing and never holds a run.
+    def record_run_usage(
+        self,
+        runner_id: str,
+        workflow_id: str,
+        *,
+        model: str,
+        usd: float,
+        tokens: dict,
+        estimated: bool = False,
+    ) -> dict:
+        """Atomically add one model call to a run's ledger; return the ledger.
+
+        Must be a single atomic increment: tasks of one run report from
+        different hosts at once, and a read-modify-write would lose spend.
+        """
+        return {}
+
+    def get_run_cost(self, runner_id: str) -> dict | None:
+        """A run's ledger document, or None if it has recorded nothing."""
+        return None
+
+    def set_run_budget_state(
+        self,
+        runner_id: str,
+        *,
+        held: bool | None = None,
+        held_at_usd: float | None = None,
+        budget_usd: float | None = None,
+    ) -> None:
+        """Set a run's held flag and/or operator budget override (0 = no limit)."""
+        return None
+
+    def set_run_tasks_held(self, runner_id: str, held: bool) -> int:
+        """Hold (or release) a run's PENDING handler tasks; return how many.
+
+        Protocol tasks (``fw:`` / ``_fw_``) are never held. A held task is
+        skipped by every claim query until released.
+        """
+        return 0
+
     def task_cancellation_reason(
         self, task_id: str, server_id: str = "", attempt: int = 0
     ) -> str | None:

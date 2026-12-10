@@ -699,6 +699,9 @@ Sizes: S ≈ days, M ≈ 1–3 weeks, L ≈ a month or more.
   runs. That silently undermines the memory-of-solved-requests idea.
 
 **9. Cost ledger and budget per run, with model choice on the facet. (S–M)**
+**Built 2026-12-09** except the model tier (deferred): a ledger per run and
+`with Budget(usd = N)` that HOLDS the run; see
+[run-cost-ledger.md](run-cost-ledger.md).
 - *What:* Aggregate `TokenUsage` and a price table into a per-run cost on the
   runner record. Add `with Budget(usd=…)` to fail or pause a run that exceeds it.
   Let prompt-block facets declare a model tier, so cheap stages use cheap models

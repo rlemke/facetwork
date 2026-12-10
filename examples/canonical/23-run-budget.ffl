@@ -1,0 +1,35 @@
+// Canonical: a spending cap on a run with `with Budget(usd = N)`.
+//
+// Every model call a handler reports (`ctx.record_usage(model, resp.usage)`;
+// LLMHandler does it for you) is priced and added to ONE ledger per run. When
+// the ledger reaches the budget the run is HELD, not failed:
+//
+//   * tasks already running finish (their spend still counts, so a run can end
+//     above its budget by what was in flight);
+//   * every pending task of the run, and every task it creates later, waits
+//     unclaimed;
+//   * nothing is thrown away. Raise the budget and the run carries on:
+//       fw ffl budget                  # spend per run, held runs first
+//       fw ffl budget <run> --usd 20   # set this run's budget (0 = no limit)
+//
+// WHY PAUSE: the cost already spent bought results. Failing the run would
+// throw them away; holding it lets a person decide whether the rest is worth
+// it. `fw ffl budget --check` (in `fw svc selfcheck`) alarms on a run held for
+// more than a day, so a hold does not become a run that silently never ends.
+//
+// The budget goes on the WORKFLOW (BUDGET_NOT_ON_WORKFLOW) as a positive
+// literal (BUDGET_USD_INVALID). A model missing from the price table is charged
+// at the highest known rate and marked estimated, never as free.
+//
+//   fw ffl compile --check --primary this.ffl
+
+namespace canonical.budget {
+    // A handler that calls a model and reports each call's usage.
+    event facet Summarise(text: String) => (summary: String)
+
+    workflow SummariseAll(texts: Json) => (summaries: Json) with Budget(usd = 2)
+        andThen foreach t in $.texts limit 8 {
+            s = Summarise(text = $.t)
+            yield SummariseAll(summaries += s.summary)
+        }
+}

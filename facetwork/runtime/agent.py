@@ -270,6 +270,19 @@ class ClaudeAgentRunner:
             )
 
         result.token_usage = self._token_usage.to_dict()
+        # Priced from the totals (cost.py): this in-process runner has no run
+        # ledger, so the caller reads what the run cost from here.
+        from .cost import price_usage
+
+        usd, estimated, _ = price_usage(
+            self.model,
+            {
+                "input_tokens": self._token_usage.input_tokens,
+                "output_tokens": self._token_usage.output_tokens,
+            },
+        )
+        result.token_usage["usd"] = usd
+        result.token_usage["usd_estimated"] = estimated
         return result
 
     def _find_blocked_steps(self, workflow_id: str) -> list[StepDefinition]:
@@ -717,9 +730,15 @@ class LLMHandler:
 
         messages: list[dict] = [{"role": "user", "content": user_message}]
 
+        # Charge each call to the run's cost ledger when a runner injected one
+        # (facetwork/runtime/cost.py). Passed down, not stored on self: one
+        # handler instance serves concurrent tasks of different runs.
+        record = payload.get("_record_usage")
+        record = record if callable(record) else None
+
         # Multi-turn loop with retry
         for attempt in range(self.config.max_retries + 1):
-            result = self._multi_turn_loop(list(messages))
+            result = self._multi_turn_loop(list(messages), record)
             if result is not None:
                 return result
 
@@ -734,7 +753,9 @@ class LLMHandler:
 
         return {}
 
-    def _multi_turn_loop(self, messages: list[dict]) -> dict | None:
+    def _multi_turn_loop(
+        self, messages: list[dict], record: Callable[..., Any] | None = None
+    ) -> dict | None:
         """Run multi-turn conversation loop.
 
         Returns:
@@ -766,6 +787,8 @@ class LLMHandler:
                     getattr(usage, "input_tokens", 0),
                     getattr(usage, "output_tokens", 0),
                 )
+                if record is not None:
+                    record(self.config.model, usage)
 
             # Check for tool_use blocks
             tool_use_blocks = [

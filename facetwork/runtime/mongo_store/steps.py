@@ -338,7 +338,17 @@ class StepMixin(_MixinBase):
             else:
                 self._db.steps.replace_one({"uuid": step.id}, doc, **kwargs)
 
+        from ..cost import is_holdable
+
+        held_runs = self._held_runner_ids(
+            {t.runner_id for t in changes.created_tasks if t.runner_id and is_holdable(t.name)},
+            kwargs,
+        )
         for task in changes.created_tasks:
+            if task.runner_id in held_runs and is_holdable(task.name):
+                # The run is over budget: write the task held, so it waits
+                # with the rest instead of being claimed and spending more.
+                task.budget_hold = True
             if task.step_id and task.step_id in stale_step_ids:
                 logger.warning(
                     "Skipping duplicate event task: name=%s step_id=%s (the step's task "

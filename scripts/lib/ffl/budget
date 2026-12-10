@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# fw-summary: model spend per run and its Budget(usd=N); RUN --usd N raises a held run (--check: exit 1 if one held > 24h)
+#
+# A workflow declared `with Budget(usd = N)` is HELD when its runs' model calls
+# reach N: pending tasks wait, nothing fails. This shows the ledger and moves the
+# budget. See docs/architecture/run-cost-ledger.md.
+#
+# Usage:
+#   fw ffl budget                    # runs with recorded spend, held first
+#   fw ffl budget RUN                # one run: spend by model, budget, held tasks
+#   fw ffl budget RUN --usd 20       # set its budget (0 = no limit); releases it if now under
+#   fw ffl budget --check            # 0 ok / 1 a run held > 24h / 2 could not ask
+#   --mongo URL                      # default FW_MONGODB_URL, else localhost
+source "$(dirname "${BASH_SOURCE[0]}")/../_helpers/_bootstrap.sh"
+source "$FW_LIB/_helpers/_env.sh"
+set -uo pipefail
+
+PY="$FW_ROOT/.venv/bin/python3"; [ -x "$PY" ] || PY="$FW_ROOT/.venv/bin/python"
+[ -x "$PY" ] || PY="$(command -v python3 || command -v python)"
+
+case "${1:-}" in -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+exec env PYTHONPATH="$FW_ROOT${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m facetwork.budget_cli "$@"

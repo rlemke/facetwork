@@ -106,6 +106,14 @@ def _noop_stage_budget(timeout_ms: int, stage_name: str = "") -> None:
     return None
 
 
+def _noop_record_usage(model: str, usage: object, *, batch: bool = False) -> dict:
+    """Outside a runner there is no run to charge: price the call, record nothing."""
+    from .cost import price_usage
+
+    usd, estimated, _ = price_usage(model, usage, batch=batch)
+    return {"usd": usd, "estimated": estimated, "run_usd": None, "budget_usd": None, "held": False}
+
+
 def _noop_fetch_step(ref: object) -> dict:
     raise RuntimeError(
         "fetch_step is not wired on this HandlerContext — the runner did not "
@@ -147,6 +155,7 @@ class HandlerContext:
     heartbeat: Callable[..., None] = field(default=lambda *a, **kw: None, repr=False)
     _set_stage_budget: Callable[[int, str], None] = field(default=_noop_stage_budget, repr=False)
     _fetch_step: Callable[[object], dict] = field(default=_noop_fetch_step, repr=False)
+    _record_usage: Callable[..., dict] = field(default=_noop_record_usage, repr=False)
     metadata: dict[str, Any] = field(default_factory=dict)
     cancellation: CancellationToken = field(default_factory=never_cancelled, repr=False)
 
@@ -194,6 +203,24 @@ class HandlerContext:
                 "(_step_id). Are you running inside a real handler dispatch?"
             )
         return f"{base.rstrip('/')}/{self.step_id}/{self.attempt}"
+
+    def record_usage(self, model: str, usage: object, *, batch: bool = False) -> dict:
+        """Charge one model call to this run's cost ledger.
+
+        Call it after every API call, with the model name and the response's
+        ``usage`` (the SDK object or an equivalent dict)::
+
+            resp = client.messages.create(model=MODEL, ...)
+            ctx.record_usage(MODEL, resp.usage)
+
+        Returns ``{usd, estimated, run_usd, budget_usd, held}``. ``held`` True
+        means the run has reached its ``with Budget(usd = N)``: the runtime
+        has already held the run's remaining tasks; a handler making many calls
+        may stop early and return what it has. It never raises: the call was
+        made and paid for whether or not the ledger write lands. See
+        :mod:`facetwork.runtime.cost`.
+        """
+        return self._record_usage(model, usage, batch=batch)
 
     def fetch_step(self, ref: object) -> dict:
         """Fetch a referenced step's data by StepReference.
@@ -271,6 +298,7 @@ class HandlerContext:
             heartbeat=payload.get("_task_heartbeat", lambda *a, **kw: None),
             _set_stage_budget=payload.get("_set_stage_budget", _noop_stage_budget),
             _fetch_step=payload.get("_fetch_step", _noop_fetch_step),
+            _record_usage=payload.get("_record_usage", _noop_record_usage),
             metadata=payload.get("_handler_metadata", {}),
             cancellation=_token_from_payload(payload),
         )
@@ -288,6 +316,7 @@ class HandlerContext:
             "_task_heartbeat": self.heartbeat,
             "_set_stage_budget": self._set_stage_budget,
             "_fetch_step": self._fetch_step,
+            "_record_usage": self._record_usage,
             "_handler_metadata": self.metadata,
             "_cancellation_check": self.cancellation.check,
             "_ctx": self,

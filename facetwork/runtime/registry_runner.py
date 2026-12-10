@@ -56,6 +56,7 @@ from typing import Any
 from ..ast_features import known_features as _known_ast_features
 from .base_runner import BaseRunner
 from .cancellation import HandlerCancelled
+from .cost import make_record_usage
 from .dispatcher import RegistryDispatcher
 from .entities import (
     HandlerRegistration,
@@ -873,6 +874,17 @@ class RegistryRunner(BaseRunner):
             # check it as often as it likes.
             payload["_cancellation_check"] = lambda: self._persistence.task_cancellation_reason(
                 task.uuid, self._server_id, getattr(task, "attempt", 0) or 0
+            )
+
+            # Cost ledger (cost.py): handlers charge model calls to this run,
+            # which is what makes `with Budget(usd = N)` enforceable.
+            payload["_record_usage"] = make_record_usage(
+                self._persistence,
+                runner_id=task.runner_id,
+                workflow_id=task.workflow_id,
+                step_id=task.step_id,
+                facet_name=task.name,
+                step_log=_step_log_callback,
             )
 
             payload["_task_uuid"] = task.uuid

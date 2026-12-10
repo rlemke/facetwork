@@ -65,7 +65,7 @@ from .ast import (
 
 # Mixins read by the runtime from the compiled AST rather than declared in FFL
 # (runtime/handlers/completion.py): never a typo of a declared facet.
-_RUNTIME_MIXINS = frozenset({"Timeout", "Requires", "Placement"})
+_RUNTIME_MIXINS = frozenset({"Timeout", "Requires", "Placement", "Budget"})
 
 
 @dataclass
@@ -605,6 +605,47 @@ class FFLValidator:
         # so it shares the consumer-side namespace with primary attributes.
         self._validate_mixin_aliases(sig)
 
+    def _validate_budget_mixin(self, sig: FacetSig, *, is_workflow: bool) -> None:
+        """`with Budget(usd = N)`: a positive literal, and only on a workflow.
+
+        The runtime reads the budget from the workflow the run started
+        (facetwork/runtime/cost.py), so on any other declaration it would do
+        nothing, and a malformed one would leave the run without the ceiling
+        its author wrote. Both are errors rather than silently ignored.
+        """
+        for mixin in sig.mixins:
+            if mixin.name != "Budget" and not mixin.name.endswith(".Budget"):
+                continue
+            location = mixin.location or sig.location
+            if not is_workflow:
+                self._result.add_error(
+                    f"'with Budget' on '{sig.name}' has no effect: a budget caps a RUN, "
+                    f"so it belongs on the workflow declaration.",
+                    location,
+                    rule_id="BUDGET_NOT_ON_WORKFLOW",
+                )
+                continue
+            args = {a.name: a for a in mixin.args}
+            usd = args.get("usd")
+            value = usd.value if usd is not None else None
+            ok = (
+                isinstance(value, Literal)
+                and value.kind in ("integer", "double")
+                and float(value.value) > 0  # type: ignore[arg-type]
+            )
+            extra = sorted(set(args) - {"usd"})
+            if not ok or extra:
+                detail = (
+                    f"unknown argument(s) {', '.join(extra)}"
+                    if ok
+                    else "usd must be a positive number literal"
+                )
+                self._result.add_error(
+                    f"Budget on workflow '{sig.name}': {detail}, e.g. `with Budget(usd = 5)`.",
+                    location,
+                    rule_id="BUDGET_USD_INVALID",
+                )
+
     def _validate_mixin_aliases(self, sig: FacetSig) -> None:
         """Reject mixin alias collisions on a facet signature."""
         param_names = {p.name for p in sig.params}
@@ -1082,6 +1123,7 @@ class FFLValidator:
     def _validate_facet_decl(self, decl: FacetDecl) -> None:
         """Validate a facet declaration."""
         self._check_declaration_environment(decl)
+        self._validate_budget_mixin(decl.sig, is_workflow=False)
         # Validate type references in signature
         self._validate_signature_types(decl.sig)
         # Validate mixin references in signature
@@ -1101,6 +1143,7 @@ class FFLValidator:
     def _validate_event_facet_decl(self, decl: EventFacetDecl) -> None:
         """Validate an event facet declaration."""
         self._check_declaration_environment(decl)
+        self._validate_budget_mixin(decl.sig, is_workflow=False)
         # Validate type references in signature
         self._validate_signature_types(decl.sig)
         # Validate mixin references in signature
@@ -1182,6 +1225,7 @@ class FFLValidator:
     def _validate_workflow_decl(self, decl: WorkflowDecl) -> None:
         """Validate a workflow declaration."""
         self._check_declaration_environment(decl)
+        self._validate_budget_mixin(decl.sig, is_workflow=True)
         # Validate type references in signature
         self._validate_signature_types(decl.sig)
         # Validate mixin references in signature

@@ -72,3 +72,6 @@ class TaskDefinition:
     # task only when it would finish it sooner than the faster hosts could get
     # to it (facetwork/runtime/placement.py). Empty = no preference.
     placement: dict = field(default_factory=dict)
+    # Held by its run's `with Budget(usd = N)` (facetwork/runtime/cost.py):
+    # skipped by every claim until the budget is raised. Written only when set.
+    budget_hold: bool = False
