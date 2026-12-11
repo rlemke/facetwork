@@ -721,7 +721,8 @@ Sizes: S ≈ days, M ≈ 1–3 weeks, L ≈ a month or more.
 
 **Further candidates from §2.7 and §2.8 (added 2026-10-31, not ranked against 1–10).**
 
-- **11. A co-location group for steps. (M)** Declare that several steps run in
+- **11. A co-location group for steps. (M)** *Designed 2026-12-11:
+  [ffl-colocate.md](ffl-colocate.md) (`with Colocate(group = "…")`).* Declare that several steps run in
   one task on one host, so local files pass between them safely. Today this is
   done by merging steps into one handler, as `BuildAdminSet` does. *Why:* it is
   open item 1.1, which has already produced a run that was 36% refreshed with

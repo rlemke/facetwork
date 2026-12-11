@@ -25,6 +25,10 @@ carries a matching `Requires` pin so both steps route identically (`c74ed50`).
 The pin only works because exactly one host holds the dataset; it is not a
 co-location primitive and does not generalise.
 
+**Design (2026-12-11):** [ffl-colocate.md](../architecture/ffl-colocate.md) — a
+`with Colocate(group = "…")` mixin pinned to a scratch-volume identity, with
+automatic rebind when the host is lost. Until it is built:
+
 **The sound fix** is the one this codebase already uses elsewhere:
 `BuildAdminSet` does extract-and-publish in **one task**, explicitly "so there's
 no cross-host local-file handoff". The planet workflows should do the same.
