@@ -1,7 +1,7 @@
 # FFL: steps that must run on the same host (`with Colocate`) (design)
 
-Status: **built** (2026-12-11), not yet rolled out; see §11 for what differs
-from the design. Item 11 in
+Status: **built and rolled out** (2026-12-11, fleet image `f7600026`); see §11
+for what differs from the design. Item 11 in
 [agentic-landscape-2026.md §5](agentic-landscape-2026.md) ("a co-location group
 for steps") and open item 1.1 in
 [open-items.md](../operations/open-items.md).
@@ -291,4 +291,7 @@ What differs from the design, and why:
   `AgentPoller` and `RunnerService` still route pinned tasks correctly, since
   that is the claim filter, but do not re-run lost groups.
 
-Not done yet: the osm migration (§8), and a live test on the fleet.
+Live test on the fleet (2026-12-11): a three-step group of pure facets. The entry
+ran on a host whose runners advertise two scratch volumes, and both members
+required, and ran on, the entry's volume. Not done yet: the osm migration (§8),
+and a lost-host re-run on the fleet (covered only by tests).

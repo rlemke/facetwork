@@ -25,7 +25,7 @@ carries a matching `Requires` pin so both steps route identically (`c74ed50`).
 The pin only works because exactly one host holds the dataset; it is not a
 co-location primitive and does not generalise.
 
-**Built 2026-12-11 (not yet rolled out):** [ffl-colocate.md](../architecture/ffl-colocate.md) — a
+**Built and rolled out 2026-12-11:** [ffl-colocate.md](../architecture/ffl-colocate.md) — a
 `with Colocate(group = "…")` mixin pinned to a scratch-volume identity, with
 automatic re-run when the host is lost. The osm workflows still need migrating
 (§8 of that note). Until then:
