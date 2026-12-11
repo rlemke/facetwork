@@ -150,7 +150,15 @@ def main() -> int:
         capable = {str(s.get("server_name") or "?") for s in live
                    if need and fits(need, s.get("resources") or {})}
         if need and not capable:
-            why.append(f"requires {need}")
+            pins = [d for d in need if str(d).startswith("scratchvol_")]
+            if pins:
+                # A `with Colocate` member whose volume's host is gone. The
+                # stuck-step sweep re-runs its group from the entry after
+                # FW_COLOCATE_LOST_MS (docs/architecture/ffl-colocate.md §5).
+                why.append(f"Colocate volume {pins[0]} has no live runner "
+                           f"(group re-runs from its entry after FW_COLOCATE_LOST_MS)")
+            else:
+                why.append(f"requires {need}")
         elif isinstance(need.get("memory_gb"), (int, float)):
             age_m = (now - float(t.get("created") or now)) / 60000
             if age_m >= a.starved_minutes and starved(

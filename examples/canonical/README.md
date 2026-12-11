@@ -33,6 +33,7 @@ These files are also exposed via the MCP server at `fw://examples/canonical/`.
 | [`21-builtin-list-facets.ffl`](21-builtin-list-facets.ffl) | Built-in `fw.list.*`: `Zip` pairs two lists by position (lists of different length **fail**), `Join` pairs them by key and returns the unmatched items as `left_only` / `right_only`, never dropped. Each pair is `{"left", "right"}`, so a fan-out over pairs reads `$.p.left.url`. |
 | [`22-foreach-partial.ffl`](22-foreach-partial.ffl) | `foreach … partial into NAME [max N]`: a fan-out that finishes with gaps. Each failed iteration becomes a record `{index, item, step, facet, error}` in NAME; `+=` collects only the iterations that worked; every iteration failing, or more than N, still fails. |
 | [`23-run-budget.ffl`](23-run-budget.ffl) | `with Budget(usd = N)` on a workflow: model calls handlers report (`ctx.record_usage`) are priced into one ledger per run; at N the run is **held**, not failed, until `fw ffl budget RUN --usd M` raises it. |
+| [`24-colocate.ffl`](24-colocate.ffl) | `with Colocate(group = "…")`: steps that share LOCAL files run on one scratch volume. The first step is placed freely with the group's largest floor; later steps follow it; each `foreach` iteration is its own group; a lost host re-runs the group from its first step. |
 
 ## Conventions worth noticing
 

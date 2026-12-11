@@ -27,6 +27,9 @@ from .base import StateHandler
 
 logger = logging.getLogger(__name__)
 
+#: Key of a group member's membership record in its task data (colocate.DATA_KEY).
+_COLOCATE_DATA_KEY = "_fw_colocate"
+
 if TYPE_CHECKING:
     pass
 
@@ -96,8 +99,17 @@ class EventTransmitHandler(StateHandler):
             # facets never dispatch inline — THIS runner may not provide the
             # environment; the claim filter is the placement authority.
             env_gated = bool(facet_def.get("environment"))
+            # A Colocate member never runs inline either: inline dispatch runs
+            # on whichever runner is evaluating, which bypasses the scratch-volume
+            # pin (and the entry needs a task to record where it ran).
+            colocated = self._colocate_plan() is not None
             dispatcher = self.context.dispatcher
-            if not env_gated and dispatcher and dispatcher.can_dispatch(self.step.facet_name):
+            if (
+                not env_gated
+                and not colocated
+                and dispatcher
+                and dispatcher.can_dispatch(self.step.facet_name)
+            ):
                 try:
                     payload = self._build_payload()
                     payload["_step_log"] = self._make_step_log_callback()
@@ -344,8 +356,14 @@ class EventTransmitHandler(StateHandler):
         # queue label follows the handler and can't desync.
         task_list = namespace_of(self.step.facet_name)
         env_hash, has_script = self._environment_hash()
+        task_uuid = generate_id()
+        requires = self._resolve_requires()
+        data = self._build_payload()
+        colocate = self._colocate_task_fields(task_uuid, requires)
+        if colocate is not None:
+            requires, data[_COLOCATE_DATA_KEY] = colocate
         task = TaskDefinition(
-            uuid=generate_id(),
+            uuid=task_uuid,
             name=self.step.facet_name,
             runner_id=self.context.runner_id,
             workflow_id=self.step.workflow_id,
@@ -355,15 +373,79 @@ class EventTransmitHandler(StateHandler):
             created=now,
             updated=now,
             task_list_name=task_list,
-            data=self._build_payload(),
+            data=data,
             timeout_ms=timeout_ms,
             environment_hash=env_hash,
             kind="script" if (env_hash and has_script) else "",
             required_features=self._required_features(),
-            requires=self._resolve_requires(),
+            requires=requires,
             placement=self._resolve_placement(),
         )
         self.context.changes.add_created_task(task)
+
+    def _colocate_plan(self):
+        """This step's `with Colocate(group = …)` plan, or None."""
+        try:
+            from .. import colocate
+
+            stmt = self.context.get_statement_definition(self.step)
+            if stmt is None or not colocate.group_label(getattr(stmt, "mixins", None)):
+                return None
+            if not self.step.block_id:
+                return None
+            graph = self.context.get_block_graph(self.step.block_id)
+            return colocate.plan_for(stmt, graph)
+        except Exception:  # noqa: BLE001 — never block a step on this
+            logger.warning(
+                "Could not read the Colocate group of %s", self.step.facet_name, exc_info=True
+            )
+            return None
+
+    def _colocate_task_fields(self, task_uuid: str, requires: dict) -> tuple[dict, dict] | None:
+        """(requires, membership) for a group member's task, or None.
+
+        The ENTRY is placed freely but carries the largest literal floor of the
+        whole group, so it cannot land where a later member could not run.
+        Every other member is pinned to the scratch volume of the runner that
+        completed the entry (a ``scratchvol_<id>`` dimension only runners
+        sharing that volume advertise). See docs/architecture/ffl-colocate.md.
+        """
+        from .. import colocate
+
+        plan = self._colocate_plan()
+        if plan is None:
+            return None
+        block_id = str(self.step.block_id or "")
+        info: dict = {"group": plan.group, "block_id": block_id, "entry": plan.entry_name}
+        if plan.is_entry:
+            floor = colocate.group_floor(plan, self.context.get_facet_definition)
+            info.update(role="entry", entry_task=task_uuid)
+            return colocate.merge_floor(requires, floor), info
+        persistence = self.context.persistence
+        entry_step, entry_task = colocate.entry_execution(persistence, block_id, plan.entry_name)
+        dim = colocate.volume_of(persistence, entry_task) or colocate.UNBOUND_DIM
+        if dim == colocate.UNBOUND_DIM:
+            # No live record of where the entry ran: pin to a volume nobody has,
+            # so the lost-host sweep re-runs the group from its entry instead of
+            # letting this step run wherever and read an empty directory.
+            logger.warning(
+                "Colocate group '%s': cannot find the volume of entry '%s' for %s; "
+                "the group will re-run from its entry",
+                plan.group,
+                plan.entry_name,
+                self.step.facet_name,
+            )
+        info.update(
+            role="member",
+            entry_step=getattr(entry_step, "id", ""),
+            entry_task=getattr(entry_task, "uuid", ""),
+            generation=int(getattr(entry_task, "attempt", 0) or 0),
+            volume=dim,
+        )
+        self._emit_step_log(
+            f"Colocate group '{plan.group}': pinned to the volume of '{plan.entry_name}' ({dim})"
+        )
+        return {**(requires or {}), dim: 1}, info
 
     def _resolve_requires(self) -> dict:
         """Resource floor for this task, from ``Requires`` mixins.

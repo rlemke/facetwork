@@ -84,6 +84,34 @@ def _current_time_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _colocate_dir_for(task: Any) -> str:
+    """The Colocate group directory for a task, or "" when it is in no group.
+
+    The entry's generation is its own claim number (this execution); a member
+    uses the claim number the entry completed with, recorded when the member's
+    task was created. Created here so a handler can write to it at once.
+    """
+    from . import colocate
+
+    data = getattr(task, "data", None)
+    info = data.get(colocate.DATA_KEY) if isinstance(data, dict) else None
+    if not isinstance(info, dict) or not info.get("group"):
+        return ""
+    entry = info.get("role") == "entry"
+    path = colocate.group_dir(
+        getattr(task, "workflow_id", ""),
+        info.get("block_id", ""),
+        info["group"],
+        task.uuid if entry else info.get("entry_task", ""),
+        (getattr(task, "attempt", 0) or 0) if entry else info.get("generation", 0),
+    )
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        logger.warning("Cannot create Colocate group dir %s", path, exc_info=True)
+    return path
+
+
 @dataclass
 class RegistryRunnerConfig(BaseRunnerConfig):
     """Configuration for the RegistryRunner.
@@ -467,6 +495,7 @@ class RegistryRunner(BaseRunner):
                 self._maybe_refresh_registry()
                 dispatched = self._poll_cycle()
                 self._maybe_sweep_stuck_steps()
+                self._maybe_colocate_sweep()
                 self._maybe_materialize_environments()
             except Exception:
                 logger.exception("Poll cycle error")
@@ -555,6 +584,168 @@ class RegistryRunner(BaseRunner):
 
     # _process_continuation: inherited from BaseRunner (uses
     # self._continuation_dispatcher, set to this runner's RegistryDispatcher).
+
+    # =========================================================================
+    # Colocate: lost hosts and group directories
+    # =========================================================================
+
+    _COLOCATE_SWEEP_MS = 60_000
+    _GROUP_DIR_SWEEP_MS = 1_800_000
+    _last_colocate_sweep: int = 0
+    _last_group_dir_sweep: int = 0
+
+    def _maybe_colocate_sweep(self) -> None:
+        """Re-run or fail `with Colocate` groups whose host has gone.
+
+        A member pinned to a scratch volume no live runner advertises would
+        otherwise never be claimed and never error. After
+        ``FW_COLOCATE_LOST_MS`` the group re-runs from its entry (anywhere),
+        up to ``FW_COLOCATE_MAX_REBINDS`` times; then the member fails with a
+        named error. A volume that is up but has no runner serving the member's
+        facet fails the member at once, since re-running would only land the
+        entry there again. Each action first wins the member task with the
+        same one-winner fence a human approval uses, so two runners sweeping at
+        once act once. Group directories of finished runs on THIS runner's
+        volume are removed on a slower cadence, on every runner (the volume's
+        owner may run no sweep). See docs/architecture/ffl-colocate.md §5.
+        """
+        from . import colocate
+
+        now = _current_time_ms()
+        if now - self._last_group_dir_sweep >= self._GROUP_DIR_SWEEP_MS:
+            self._last_group_dir_sweep = now
+            try:
+                removed = colocate.sweep_group_dirs(self._persistence, now)
+                if removed:
+                    logger.info("Colocate: removed %d finished run(s)' group dirs", removed)
+            except Exception:  # noqa: BLE001
+                logger.debug("Colocate group-dir sweep failed", exc_info=True)
+
+        if not self._config.runs_stuck_step_sweep():
+            return
+        if now - self._last_colocate_sweep < self._COLOCATE_SWEEP_MS:
+            return
+        self._last_colocate_sweep = now
+        try:
+            pinned = list(self._persistence.get_pending_pinned_tasks(colocate.SCRATCH_DIM_PREFIX))
+        except Exception:  # noqa: BLE001
+            logger.debug("Colocate sweep: cannot list pinned tasks", exc_info=True)
+            return
+        if not pinned:
+            return
+        servers: list[Any] = list(getattr(self._persistence, "get_all_servers", lambda: [])())
+        live = colocate.live_servers(servers, now)
+        for task in pinned:
+            verdict = colocate.classify(task, live, now)
+            if verdict != "wait":
+                try:
+                    self._colocate_act(task, verdict, now)
+                except Exception:  # noqa: BLE001 — one bad group must not stop the rest
+                    logger.warning("Colocate sweep failed on task %s", task.uuid, exc_info=True)
+
+    def _colocate_act(self, task: Any, verdict: str, now: int) -> None:
+        """Re-run the group from its entry, or fail the member (see above)."""
+        from . import colocate
+        from .rerun import rerun_step
+
+        info = (task.data or {}).get(colocate.DATA_KEY) or {}
+        group = info.get("group", "?")
+        dim = colocate.pinned_dimension(task) or "?"
+        entry_task = (
+            self._persistence.get_task(info["entry_task"]) if info.get("entry_task") else None
+        )
+        entry_info = (
+            (entry_task.data or {}).get(colocate.DATA_KEY) if entry_task is not None else None
+        ) or {}
+        rebinds = int(entry_info.get("rebinds", 0) or 0)
+        limit = colocate.max_rebinds()
+
+        if verdict == "lost" and entry_task is not None and rebinds < limit:
+            if not self._persistence.decide_pending_task(
+                task.uuid,
+                task.name,
+                state=TaskState.CANCELED,
+                data_key=colocate.DATA_KEY + "_lost",
+                value={"volume": dim, "at": now, "by": self._server_id},
+                now_ms=now,
+            ):
+                return  # another runner acted, or the task was claimed after all
+            data = dict(entry_task.data or {})
+            data[colocate.DATA_KEY] = {**entry_info, "rebinds": rebinds + 1}
+            entry_task.data = data
+            self._persistence.save_task(entry_task)
+            msg = (
+                f"Colocate group '{group}': no live runner has the volume holding its "
+                f"files ({dim}) for {colocate.lost_ms() // 1000}s; re-running the group "
+                f"from '{info.get('entry', '?')}' (re-run {rebinds + 1} of {limit})"
+            )
+            logger.warning("%s — workflow %s", msg, task.workflow_id)
+            self._emit_step_log(
+                step_id=entry_task.step_id,
+                workflow_id=task.workflow_id,
+                message=msg,
+                level=StepLogLevel.WARNING,
+                facet_name=entry_task.name,
+            )
+            rerun_step(self._persistence, entry_task.step_id, force=True)
+            if self._persistence.get_step(task.step_id) is None:
+                self._resume_workflow(task.workflow_id, task.runner_id)
+                return
+            # The re-run could not find the steps after the entry (it reads the
+            # run's compiled AST). Leaving this member at EventTransmit with a
+            # cancelled task would hang the run, so fail it visibly instead.
+            msg = (
+                f"Colocate group '{group}': the volume holding its files ({dim}) has no "
+                f"live runner, and re-running the group could not reset this step "
+                f"(no compiled AST for the run)"
+            )
+            logger.error("%s — workflow %s", msg, task.workflow_id)
+            self._fail_colocated(task, msg)
+            return
+
+        if verdict == "lost":
+            msg = (
+                f"Colocate group '{group}': the volume holding its files ({dim}) has no "
+                f"live runner, and the group was already re-run {rebinds} time(s) "
+                f"(FW_COLOCATE_MAX_REBINDS={limit})"
+            )
+        else:
+            msg = (
+                f"Colocate group '{group}': the volume holding its files ({dim}) is up, "
+                f"but none of its runners serves {task.name}"
+            )
+        if not self._persistence.decide_pending_task(
+            task.uuid,
+            task.name,
+            state=TaskState.DEAD_LETTER,
+            data_key=colocate.DATA_KEY + "_failed",
+            value={"volume": dim, "at": now, "by": self._server_id, "verdict": verdict},
+            now_ms=now,
+            error={"message": msg, "permanent": True},
+        ):
+            return
+        logger.warning("%s — workflow %s", msg, task.workflow_id)
+        self._fail_colocated(task, msg)
+
+    def _fail_colocated(self, task: Any, msg: str) -> None:
+        """Error a group member's step (catch clauses run as usual) and resume."""
+        self._emit_step_log(
+            step_id=task.step_id,
+            workflow_id=task.workflow_id,
+            message=msg,
+            level=StepLogLevel.ERROR,
+            facet_name=task.name,
+        )
+        workflow_ast = self._ast_cache.get(task.workflow_id) or self._load_workflow_ast(
+            task.workflow_id
+        )
+        self._evaluator.fail_step(
+            task.step_id,
+            msg,
+            workflow_ast=workflow_ast,
+            program_ast=self._program_ast_cache.get(task.workflow_id),
+        )
+        self._resume_workflow(task.workflow_id, task.runner_id)
 
     # =========================================================================
     # Stuck-Step Recovery Sweep
@@ -902,6 +1093,11 @@ class RegistryRunner(BaseRunner):
             # Fencing token for this execution (execution-semantics.md §1.2):
             # handlers key mutable outputs by it via HandlerContext.attempt_path.
             payload["_attempt"] = getattr(task, "attempt", 0) or 0
+            # `with Colocate(group = …)`: the group's shared directory on this
+            # runner's scratch volume (HandlerContext.group_dir).
+            colocate_dir = _colocate_dir_for(task)
+            if colocate_dir:
+                payload["_colocate_dir"] = colocate_dir
 
             # Look up handler timeout — task-level (from FFL Timeout mixin)
             # takes priority over registration-level default

@@ -151,6 +151,9 @@ class HandlerContext:
     retry_count: int = 0
     is_retry: bool = False
     attempt: int = 0
+    #: Shared directory of this step's `with Colocate(group = …)` group on this
+    #: runner's scratch volume; "" when the step is in no group.
+    colocate_dir: str = ""
     step_log: Callable[..., None] = field(default=lambda *a, **kw: None, repr=False)
     heartbeat: Callable[..., None] = field(default=lambda *a, **kw: None, repr=False)
     _set_stage_budget: Callable[[int, str], None] = field(default=_noop_stage_budget, repr=False)
@@ -203,6 +206,23 @@ class HandlerContext:
                 "(_step_id). Are you running inside a real handler dispatch?"
             )
         return f"{base.rstrip('/')}/{self.step_id}/{self.attempt}"
+
+    def group_dir(self) -> str:
+        """The shared local directory of this step's ``with Colocate`` group.
+
+        Every member of the group runs on a runner that sees this directory, so
+        the entry writes here and later members read here. It is per group
+        INSTANCE (one per ``foreach`` iteration) and per entry execution: a
+        group re-run after its host was lost gets a new directory, so a member
+        never reads a half-written tree. Removed once the run completes. See
+        docs/architecture/ffl-colocate.md.
+        """
+        if not self.colocate_dir:
+            raise RuntimeError(
+                f"{self.facet_name or 'this step'} is not in a Colocate group: add "
+                f'`with Colocate(group = "…")` to it and the steps that share its files.'
+            )
+        return self.colocate_dir
 
     def record_usage(self, model: str, usage: object, *, batch: bool = False) -> dict:
         """Charge one model call to this run's cost ledger.
@@ -294,6 +314,7 @@ class HandlerContext:
             retry_count=payload.get("_retry_count", 0),
             is_retry=payload.get("_is_retry", False),
             attempt=payload.get("_attempt", 0),
+            colocate_dir=payload.get("_colocate_dir", "") or "",
             step_log=payload.get("_step_log", lambda *a, **kw: None),
             heartbeat=payload.get("_task_heartbeat", lambda *a, **kw: None),
             _set_stage_budget=payload.get("_set_stage_budget", _noop_stage_budget),
@@ -312,6 +333,7 @@ class HandlerContext:
             "_retry_count": self.retry_count,
             "_is_retry": self.is_retry,
             "_attempt": self.attempt,
+            "_colocate_dir": self.colocate_dir,
             "_step_log": self.step_log,
             "_task_heartbeat": self.heartbeat,
             "_set_stage_budget": self._set_stage_budget,

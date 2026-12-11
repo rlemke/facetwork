@@ -41,7 +41,7 @@ from typing import Any
 
 #: Features this runtime understands. Add a name here in the SAME change that
 #: teaches the runtime to honor it — never earlier.
-KNOWN_AST_FEATURES: frozenset[str] = frozenset({"after"})
+KNOWN_AST_FEATURES: frozenset[str] = frozenset({"after", "colocate"})
 
 
 class UnsupportedASTFeatureError(RuntimeError):
@@ -100,6 +100,14 @@ def collect_features_from_ast(node: Any) -> set[str]:
         if isinstance(value, dict):
             if value.get("type") == "StepStmt" and value.get("after"):
                 found.add("after")
+            # `with Colocate(group = …)`: a runtime that does not know it would
+            # run the group's members on any host, which is the silent failure
+            # the construct exists to prevent (docs/architecture/ffl-colocate.md).
+            if (
+                value.get("type") == "MixinCall"
+                and str(value.get("target", "")).split(".")[-1] == "Colocate"
+            ):
+                found.add("colocate")
             for v in value.values():
                 walk(v)
         elif isinstance(value, list):

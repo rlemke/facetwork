@@ -652,6 +652,12 @@ class PersistenceAPI(Protocol):
         """Get all tasks associated with a step. Default returns empty."""
         return []
 
+    def get_pending_pinned_tasks(self, prefix: str) -> "Sequence[TaskDefinition]":
+        """Pending tasks whose ``requires`` names a dimension starting with
+        ``prefix`` (the ``with Colocate`` scratch-volume pins). Default: none,
+        so a backend without it never re-runs or fails a group."""
+        return []
+
     @abstractmethod
     def save_task(self, task: "TaskDefinition") -> None:
         """Save a task.

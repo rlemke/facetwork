@@ -342,6 +342,19 @@ def _measure() -> dict:
             if parent == probe:  # reached the root and still nothing
                 break
             probe = parent
+
+    # Which scratch VOLUME this runner sees: `with Colocate(group = …)` pins a
+    # group's later steps to runners advertising the entry's volume, so only
+    # runners that can read the entry's files take them. An id, not a capacity;
+    # 1 means "present". See facetwork/runtime/colocate.py.
+    try:
+        from .colocate import scratch_dimension
+
+        dim = scratch_dimension()
+        if dim:
+            res[dim] = 1
+    except Exception:  # noqa: BLE001 — absent = this runner takes no pinned task
+        pass
     return res
 
 

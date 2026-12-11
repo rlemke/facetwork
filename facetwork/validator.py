@@ -65,7 +65,7 @@ from .ast import (
 
 # Mixins read by the runtime from the compiled AST rather than declared in FFL
 # (runtime/handlers/completion.py): never a typo of a declared facet.
-_RUNTIME_MIXINS = frozenset({"Timeout", "Requires", "Placement", "Budget"})
+_RUNTIME_MIXINS = frozenset({"Timeout", "Requires", "Placement", "Budget", "Colocate"})
 
 
 @dataclass
@@ -282,6 +282,8 @@ class FFLValidator:
         self._facet_param_types = {}
         self._container_stack = []
         self._enclosing_step_names = set()
+        self._event_facet_ids: set[int] = set()
+        self._colocate_blocks: dict[tuple[int, str], int] = {}
 
         # First pass: collect all namespace names and facet definitions
         self._collect_namespaces(program)
@@ -305,6 +307,7 @@ class FFLValidator:
             self._register_facet(facet.sig)
         for event_facet in program.event_facets:
             self._register_facet(event_facet.sig)
+            self._mark_event(event_facet.sig)
         for workflow in program.workflows:
             self._register_facet(workflow.sig)
         # Top-level environments are not allowed - emit error
@@ -330,6 +333,7 @@ class FFLValidator:
                 self._register_facet(facet.sig, namespace.name)
             for event_facet in namespace.event_facets:
                 self._register_facet(event_facet.sig, namespace.name)
+                self._mark_event(event_facet.sig, namespace.name)
             for workflow in namespace.workflows:
                 self._register_facet(workflow.sig, namespace.name)
             for schema in namespace.schemas:
@@ -367,6 +371,7 @@ class FFLValidator:
                     self._register_facet(facet.sig, namespace.name, index_short_name=False)
                 for event_facet in namespace.event_facets:
                     self._register_facet(event_facet.sig, namespace.name, index_short_name=False)
+                    self._mark_event(event_facet.sig, namespace.name)
                 for workflow in namespace.workflows:
                     self._register_facet(workflow.sig, namespace.name, index_short_name=False)
                 for env in namespace.environments:
@@ -389,6 +394,12 @@ class FFLValidator:
             if name:
                 return name
         return "Unknown"
+
+    def _mark_event(self, sig: FacetSig, namespace: str = "") -> None:
+        """Remember that a registered facet is an EVENT facet (it has a task)."""
+        info = self._facets.get(f"{namespace}.{sig.name}" if namespace else sig.name)
+        if info is not None:
+            self._event_facet_ids.add(id(info))
 
     def _register_facet(
         self, sig: FacetSig, namespace: str = "", index_short_name: bool = True
@@ -1299,6 +1310,9 @@ class FFLValidator:
             self._validate_script_block(body.script, containing_sig)
             return
 
+        if body.block is not None:
+            self._validate_colocate_groups(body, containing_sig)
+
         # andThen when variant
         if body.when:
             self._validate_when_block(
@@ -1807,6 +1821,110 @@ class FFLValidator:
                 parent_step_returns_types=parent_step_returns_types,
                 parent_foreach_var=parent_foreach_var,
             )
+
+    def _validate_colocate_groups(self, body: AndThenBlock, containing_sig: FacetSig) -> None:
+        """`with Colocate(group = "…")`: steps that must share a scratch volume.
+
+        A group is scoped to one block (one instance per `foreach` iteration at
+        run time), has at least two members, and exactly one ENTRY that every
+        other member depends on, by a reference or `after`, possibly through
+        other steps. The single entry is what lets the runtime fix the volume
+        before any other member's task exists. See
+        docs/architecture/ffl-colocate.md §3.
+        """
+        if body.block is None:
+            return
+        stmts = [s for s in body.block.steps if isinstance(s, StepStmt)]
+        names = {s.name for s in stmts}
+        groups: dict[str, list[StepStmt]] = {}
+        for s in stmts:
+            for m in s.call.mixins:
+                if m.name.split(".")[-1] != "Colocate":
+                    continue
+                args = {a.name: a for a in m.args}
+                arg = args.get("group")
+                value = arg.value if arg is not None else None
+                if (
+                    not isinstance(value, Literal)
+                    or value.kind != "string"
+                    or not str(value.value).strip()
+                    or set(args) - {"group"}
+                ):
+                    self._result.add_error(
+                        f"Step '{s.name}': Colocate needs exactly one argument, a string "
+                        f'literal group name, e.g. `with Colocate(group = "tree")`.',
+                        m.location or s.location,
+                        rule_id="COLOCATE_LABEL_NOT_LITERAL",
+                    )
+                    continue
+                groups.setdefault(str(value.value), []).append(s)
+                info = self._resolve_facet_name(s.call.name)
+                if info is not None and id(info) not in self._event_facet_ids:
+                    self._result.add_error(
+                        f"Step '{s.name}' calls '{s.call.name}', which is not an event "
+                        f"facet: only a step with a task can be placed, so Colocate has "
+                        f"no effect on it.",
+                        m.location or s.location,
+                        rule_id="COLOCATE_ON_NON_EVENT",
+                    )
+
+        def direct_deps(s: StepStmt) -> set[str]:
+            out = set(s.after or [])
+            for a in s.call.args:
+                for ref in self._extract_references(a.value):
+                    if not ref.is_input and ref.path:
+                        out.add(ref.path[0])
+            return out & names
+
+        deps = {s.name: direct_deps(s) for s in stmts}
+
+        def reaches(name: str, targets: set[str]) -> bool:
+            seen: set[str] = set()
+            stack = list(deps.get(name, ()))
+            while stack:
+                d = stack.pop()
+                if d in seen:
+                    continue
+                seen.add(d)
+                if d in targets:
+                    return True
+                stack.extend(deps.get(d, ()))
+            return False
+
+        for label, members in groups.items():
+            key = (id(containing_sig), label)
+            first = members[0]
+            if key in self._colocate_blocks and self._colocate_blocks[key] != id(body):
+                self._result.add_error(
+                    f"Colocate group '{label}' is used in more than one block of "
+                    f"'{containing_sig.name}'. A group lives in ONE block; give the other "
+                    f"block's group a different name.",
+                    first.location,
+                    rule_id="COLOCATE_CROSS_BLOCK",
+                )
+                continue
+            self._colocate_blocks[key] = id(body)
+            if len(members) < 2:
+                self._result.add_error(
+                    f"Colocate group '{label}' has only one step ('{first.name}'), so it "
+                    f"pins nothing. Label every step that shares its files, or check the "
+                    f"group name for a typo.",
+                    first.location,
+                    rule_id="COLOCATE_SINGLE_MEMBER",
+                )
+                continue
+            member_names = {m.name for m in members}
+            entries = [m for m in members if not reaches(m.name, member_names - {m.name})]
+            if len(entries) != 1:
+                listed = ", ".join(f"'{m.name}'" for m in entries)
+                self._result.add_error(
+                    f"Colocate group '{label}' needs one first step that every other member "
+                    f"depends on (by a reference or `after`); {listed} depend on no other "
+                    f"member. Make the later ones reference the first, or add "
+                    f"`after {entries[0].name if entries else first.name}`.",
+                    first.location,
+                    rule_id="COLOCATE_NO_ENTRY",
+                )
 
     def _validate_after_clause(
         self,

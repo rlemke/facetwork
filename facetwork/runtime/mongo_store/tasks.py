@@ -63,6 +63,17 @@ class TaskMixin(_MixinBase):
         docs = self._db.tasks.find({"step_id": step_id})
         return [self._doc_to_task(doc) for doc in docs]
 
+    def get_pending_pinned_tasks(self, prefix: str) -> Sequence[TaskDefinition]:
+        """Pending tasks requiring a dimension that starts with ``prefix``.
+
+        Matches on ``requires_dims`` (the parallel list written with every task),
+        so the query needs no ``$expr``. The pending-state index keeps it cheap.
+        """
+        docs = self._db.tasks.find(
+            {"state": "pending", "requires_dims": {"$regex": f"^{re.escape(prefix)}"}}
+        )
+        return [self._doc_to_task(doc) for doc in docs]
+
     def decide_pending_task(
         self,
         task_id: str,

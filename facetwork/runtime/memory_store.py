@@ -391,6 +391,14 @@ class MemoryStore(PersistenceAPI):
         """Get all tasks associated with a step."""
         return [t for t in self._tasks.values() if t.step_id == step_id]
 
+    def get_pending_pinned_tasks(self, prefix: str) -> list["TaskDefinition"]:
+        """Pending tasks requiring a dimension that starts with ``prefix``."""
+        return [
+            t
+            for t in self._tasks.values()
+            if t.state == "pending" and any(str(k).startswith(prefix) for k in (t.requires or {}))
+        ]
+
     def get_tasks_by_workflow(self, workflow_id: str) -> list["TaskDefinition"]:
         """Get all tasks for a workflow (used by the terminal-state guard)."""
         return [t for t in self._tasks.values() if t.workflow_id == workflow_id]

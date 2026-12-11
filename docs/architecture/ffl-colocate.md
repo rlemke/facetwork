@@ -1,6 +1,7 @@
 # FFL: steps that must run on the same host (`with Colocate`) (design)
 
-Status: **design, not built** (2026-12-11). Item 11 in
+Status: **built** (2026-12-11), not yet rolled out; see §11 for what differs
+from the design. Item 11 in
 [agentic-landscape-2026.md §5](agentic-landscape-2026.md) ("a co-location group
 for steps") and open item 1.1 in
 [open-items.md](../operations/open-items.md).
@@ -183,7 +184,7 @@ $FW_LOCAL_SCRATCH/fw-groups/<run>/<block-instance>/<group>/<generation>/
 | A member's runner dies, and the reaper re-queues it | It stays pinned. Any runner sharing the scratch ID (another replica) may take it. |
 | **The bound host is gone** (dead, or the volume replaced) | No live runner has advertised the scratch ID for `FW_COLOCATE_LOST_MS` (default 10 min, well over the 2 min reaper). The runtime re-runs the group from its entry (Re-run From Here machinery) with the binding cleared and `generation + 1`. |
 | The host is lost again | After `max_rebinds` (default 2) the member **fails** with "group 'tree' lost its host 2 times (last: host-…)". A group that cannot finish fails; it never waits forever. |
-| The host is alive but none of its runners serves a later member's facet | The member is **failed when its task is created**, naming the facet and the host, instead of pending forever. `fw maint unsatisfiable` reports it too, as a fourth dimension. |
+| The host is alive but none of its runners serves a later member's facet | After `FW_COLOCATE_LOST_MS` the sweep **fails** the member, naming the facet and the volume, instead of leaving it pending forever. It is not re-run, since the entry could land on the same host again. |
 | The host is alive but busy | The member waits, because no other host can run it. `fw maint unsatisfiable` reports starvation only past the existing threshold. |
 | Re-run From Here on a member | If the binding is alive it is kept; otherwise the group re-runs from its entry. |
 | The run is terminated | Pinned tasks are cancelled like any others. The directory is swept. |
@@ -243,10 +244,51 @@ Two runner processes with **different `FW_LOCAL_SCRATCH`** stand in for two host
 Size: **M** (about 1–3 weeks). Runners need an image with this change before any
 workflow uses it.
 
-## 10. Open questions for the user
+## 10. Decisions (2026-12-11)
 
-1. **Mixin or block?** This note proposes `with Colocate(group = "…")`.
-2. **Rebind default:** re-run from the entry automatically (proposed, with
-   `max_rebinds = 2`), or fail at once and leave the re-run to a person?
-3. **`ctx.group_dir()`:** offer it now, or leave paths entirely to the handlers'
-   params?
+1. **Mixin**, `with Colocate(group = "…")`. No grammar change.
+2. **Re-run automatically** from the entry, at most `FW_COLOCATE_MAX_REBINDS`
+   (default 2) times, then fail the member.
+3. **`ctx.group_dir()` now**, as the default place for a group's files.
+
+## 11. As built (2026-12-11)
+
+| piece | where |
+|---|---|
+| Validator rules (§3.1), one doc each | `facetwork/validator.py` `_validate_colocate_groups`; `docs/reference/rules/COLOCATE_*.md` |
+| `colocate` AST feature (old runners never claim the work) | `facetwork/ast_features.py` |
+| Scratch identity, group plan, group floor, lost-host verdict, directory sweep | `facetwork/runtime/colocate.py` |
+| Runner advertises its volume | `base_runner._measure`: `scratchvol_<id>: 1` in `resources` |
+| Entry floor, member pin, no inline dispatch | `runtime/handlers/completion.py` `_colocate_task_fields` |
+| `ctx.group_dir()` | `handler_context.py`; the runner injects `_colocate_dir` |
+| Lost-host sweep, group-dir cleanup | `registry_runner.py` `_maybe_colocate_sweep` |
+| Report | `fw maint unsatisfiable` names a pinned task's lost volume |
+| Tests | `tests/runtime/test_colocate.py` (17), `tests/test_colocate_validator.py` (11) |
+| Example | `examples/canonical/24-colocate.ffl` |
+
+What differs from the design, and why:
+
+- **The pin is a resource dimension, not a new task field.** A member's task
+  requires `scratchvol_<id>: 1`, which only runners reading the same
+  `.fw-scratch-id` advertise. Claim routing already declines a task naming a
+  dimension the runner does not advertise, directly and through the per-host
+  claimer, in both stores, and `fw maint unsatisfiable` already reports one no
+  live runner has. So the pin needed no change to any claim query.
+- **The binding is not stored separately.** A member finds the entry's task
+  (the latest task of the entry step in its block instance) and the volume of
+  the runner that ran it from that runner's server record. The rebind count
+  lives in the entry task's data, which a re-run keeps.
+- **"Up but no runner for the facet" is caught by the sweep**, not when the
+  task is created (§5 updated).
+- **Inline dispatch is off for group members.** The evaluator can run a
+  handler inline on whichever runner is evaluating; that would have bypassed
+  the pin, and the entry needs a task to record where it ran.
+- **A re-run that cannot reset the members fails the member.** The re-run reads
+  the run's compiled AST to find the steps after the entry. Without one it
+  cannot delete them, and a member left waiting on a cancelled task would hang
+  the run, so it fails it visibly instead.
+- **Only `RegistryRunner` runs the sweep** (it is what the fleet runs).
+  `AgentPoller` and `RunnerService` still route pinned tasks correctly, since
+  that is the claim filter, but do not re-run lost groups.
+
+Not done yet: the osm migration (§8), and a live test on the fleet.

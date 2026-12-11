@@ -1,0 +1,55 @@
+// Canonical: steps that must run where their files are, with
+// `with Colocate(group = "…")`.
+//
+// A step that writes LOCAL files and a later step that reads them must run on
+// the same host. Only a path string flows between them, and a path means
+// nothing on another host: an unpinned publish step once ran on a host whose
+// output directory was empty, uploaded nothing and reported success.
+//
+// Label every step that shares the files with the same group:
+//
+//   * the group's first step (its ENTRY) runs wherever it fits, but carries
+//     the largest literal `Requires` floor of the whole group, so it cannot
+//     land where a later member could not run;
+//   * every later member runs only on runners that see the SAME scratch
+//     volume as the runner that ran the entry (`FW_LOCAL_SCRATCH`; containers
+//     that bind the same host directory count as one volume);
+//   * inside a `foreach`, each iteration is its own group;
+//   * a handler gets the group's shared directory from `ctx.group_dir()`.
+//
+// If the volume's host is lost before the group finishes, the group re-runs
+// from its entry somewhere else (FW_COLOCATE_MAX_REBINDS, default 2), then the
+// member fails with a named error. It never waits forever.
+//
+// First try the object store: a step that writes `s3://` hands off to any
+// host. Use a group when the local hand-off IS the point (a large tree the next
+// step uploads anyway, a tool's working directory).
+//
+// Rules: one entry every other member depends on (COLOCATE_NO_ENTRY), at least
+// two members (COLOCATE_SINGLE_MEMBER), a string-literal name
+// (COLOCATE_LABEL_NOT_LITERAL), event facets only (COLOCATE_ON_NON_EVENT), one
+// block per name (COLOCATE_CROSS_BLOCK).
+//
+//   fw ffl compile --check --primary this.ffl
+
+namespace canonical.colocate {
+    // Writes an extract tree into ctx.group_dir() and returns its path.
+    event facet Extract(region: String) => (out: String) with Requires(memory_gb = 8)
+    // Uploads the tree that Extract wrote.
+    event facet Publish(out: String, bucket: String) => (published: Long)
+
+    workflow ExtractAndPublish(region: String, bucket: String = "extracts") => (published: Long) andThen {
+        extract = Extract(region = $.region) with Colocate(group = "tree")
+        pub = Publish(out = extract.out, bucket = $.bucket) with Colocate(group = "tree")
+        yield ExtractAndPublish(published = pub.published)
+    }
+
+    // One group per region: regions spread over the fleet, each one's two
+    // steps stay together.
+    workflow PerRegion(regions: Json, bucket: String = "extracts") => (published: Json)
+        andThen foreach r in $.regions limit 4 {
+            extract = Extract(region = $.r) with Colocate(group = "tree")
+            pub = Publish(out = extract.out, bucket = $.bucket) with Colocate(group = "tree")
+            yield PerRegion(published += pub.published)
+        }
+}
