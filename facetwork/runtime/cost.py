@@ -84,6 +84,10 @@ FAST_MULTIPLIER = 2.0
 BATCH_MULTIPLIER = 0.5
 #: 1-hour cache writes cost 2x input (5-minute writes 1.25x).
 CACHE_WRITE_1H_MULTIPLIER = 2.0
+#: The server-side web search tool: $10 per 1,000 searches, on top of the
+#: tokens its results add. A flat fee, so fast mode and batch do not scale it.
+#: Web fetch has no fee beyond tokens.
+WEB_SEARCH_USD_PER_REQUEST = 0.01
 
 #: Task names never held by a budget: protocol work that only lands results.
 _UNHELD_PREFIXES = ("fw:", "_fw_", "afl:")
@@ -136,7 +140,9 @@ def usage_tokens(usage: Any) -> dict[str, int]:
 
     Reads the API's own field names (``input_tokens``, ``output_tokens``,
     ``cache_read_input_tokens``, ``cache_creation_input_tokens``, and the
-    per-TTL split under ``cache_creation`` when present).
+    per-TTL split under ``cache_creation`` when present), and the count of
+    server-side web searches under ``server_tool_use``, which is billed per
+    search rather than per token.
     """
     write_total = _usage_field(usage, "cache_creation_input_tokens")
     split = (
@@ -145,12 +151,18 @@ def usage_tokens(usage: Any) -> dict[str, int]:
         else getattr(usage, "cache_creation", None)
     )
     write_1h = _usage_field(split, "ephemeral_1h_input_tokens") if split is not None else 0
+    server = (
+        usage.get("server_tool_use")
+        if isinstance(usage, dict)
+        else getattr(usage, "server_tool_use", None)
+    )
     return {
         "input_tokens": _usage_field(usage, "input_tokens"),
         "output_tokens": _usage_field(usage, "output_tokens"),
         "cache_read_tokens": _usage_field(usage, "cache_read_input_tokens"),
         "cache_write_tokens": max(0, write_total - write_1h),
         "cache_write_1h_tokens": write_1h,
+        "web_search_requests": _usage_field(server, "web_search_requests"),
     }
 
 
@@ -189,6 +201,7 @@ def price_usage(
         usd *= FAST_MULTIPLIER
     if batch:
         usd *= BATCH_MULTIPLIER
+    usd += tokens["web_search_requests"] * WEB_SEARCH_USD_PER_REQUEST
     return usd, estimated, tokens
 
 

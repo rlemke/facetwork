@@ -191,6 +191,11 @@ def main(argv: list[str] | None = None) -> int:
             f" in {int(m.get('input_tokens') or 0):,}  out {int(m.get('output_tokens') or 0):,}"
             f"  cache r/w {int(m.get('cache_read_tokens') or 0):,}/"
             f"{int(m.get('cache_write_tokens') or 0) + int(m.get('cache_write_1h_tokens') or 0):,}"
+            + (
+                f"  web searches {int(m['web_search_requests']):,}"
+                if m.get("web_search_requests")
+                else ""
+            )
         )
     return 0
 

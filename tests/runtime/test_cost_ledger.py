@@ -320,3 +320,13 @@ def test_mongo_ledger_hold_claim_filter_and_commit_time_hold(program):
 
     assert cost.set_budget(store, "run-1", 10.0)["released"] == 3
     assert store.claim_task([asks[0]["name"]], asks[0]["task_list_name"]) is not None
+
+
+def test_web_searches_are_charged_per_request_not_per_token():
+    usage = {"input_tokens": 0, "output_tokens": 0, "server_tool_use": {"web_search_requests": 3}}
+    usd, estimated, tokens = cost.price_usage("claude-opus-5-5", usage)
+    assert usd == pytest.approx(0.03) and not estimated
+    assert tokens["web_search_requests"] == 3
+    # a flat fee: neither batch nor fast mode scales it
+    assert cost.price_usage("claude-opus-5-5", usage, batch=True)[0] == pytest.approx(0.03)
+    assert cost.price_usage("claude-opus-5-5", {**usage, "speed": "fast"})[0] == pytest.approx(0.03)

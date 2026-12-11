@@ -76,15 +76,18 @@ afterwards.
 Anthropic first-party rates per million tokens as of 2026-11-03, in
 `cost.PRICES`. Cache reads default to 0.1x input and 5-minute cache writes to
 1.25x input where a model lists no rate; 1-hour writes are 2x input; fast mode
-(`usage.speed == "fast"`) 2x; `batch=True` 0.5x. Bedrock/Vertex prices differ
+(`usage.speed == "fast"`) 2x; `batch=True` 0.5x. Server-side web searches
+(`usage.server_tool_use.web_search_requests`) are a flat $10 per 1,000 on top
+of tokens, not scaled by fast mode or batch, and counted in the ledger as
+`web_search_requests`; web fetch has no fee beyond tokens. Bedrock/Vertex prices differ
 and are not modelled. Extend or override with `FW_PRICING_FILE` (JSON, same
 shape). ⚠️ Haiku 5.5's higher rate above 100K-token prompts is not modelled.
 
 ## 6. Not built
 
-- Domain adoption (`fwh_anthropic`, `fwh_airisk`): until they call
-  `ctx.record_usage`, their spend is not in any ledger and a budget cannot see
-  it.
+- Domain adoption, `fwh_anthropic`: until it calls `ctx.record_usage`, its
+  spend is not in any ledger and a budget cannot see it. `fwh_airisk` reports
+  every turn of its weekly search (2026-12-11).
 - Dashboard: the run page does not show spend or a held state yet; use
   `fw ffl budget`.
 - Model tier on the facet.
