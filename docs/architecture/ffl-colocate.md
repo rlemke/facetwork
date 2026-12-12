@@ -298,6 +298,42 @@ required, and ran on, the entry's volume. The osm migration (§8.1) is done in
 `BuildRegionExtracts`, `RefreshContinents` (same hand-off, not listed in §8) and
 `RefreshChain`. In the two Refresh workflows the publish keeps its
 `dataset_planet_gb` floor next to the group: the group says "the extract's
-volume", the floor says "a runner that can see the planet tree". Not done yet:
-the `ffl-audit` warning (§8.3), and a lost-host re-run on the fleet (covered
-only by tests).
+volume", the floor says "a runner that can see the planet tree". The first
+nightly `RefreshContinents` after the rollout (2026-12-12) ran its publish on
+the extract's volume, with the pin in its requirements. Not done yet: a
+lost-host re-run on the fleet (covered only by tests).
+
+**The audit warning (§8.3), built 2026-12-12** (`facetwork/colocate_audit.py`,
+tests `tests/test_colocate_audit.py`). `fw util ffl-audit` reports
+`unpinned-local-handoff` when, in one block, an event-facet step has a
+write-location parameter (`out`, `dir`, `path`, `output`, a name ending
+`_dir`, or `out_…_path`) whose value the SOURCE settles as local, a later
+step that depends on it receives that location, and the two share no group.
+It is a warning: it never changes the exit code. Each narrowing below was
+measured on the 39 domain repos, starting from 105 warnings:
+
+- **Local means the empty string or a host path** (`/…`, `~…`, `file:…`),
+  given directly or as the default of the `$` parameter passed in. A
+  parameter with no default is the submitter's choice (TESS and urban heat are
+  submitted with an `s3://` work dir, and counting them flagged every
+  workflow), and a relative path is the handler's: osm resolves it under the
+  shared output store, which is why `fwh_osm_lz`'s `BuildCountryLowZoomMap`
+  uses `"lz-country"`.
+- **"Receives" means** a path-like return of the producer (nested ones
+  included, `lz.result.output_dir`), the same `$` location passed to a
+  location-named argument, or `after` the producer when the later step is
+  itself given a local location. `after` alone is also how a step waits for an
+  object-store write (RefreshChain's gate reads the bucket).
+- **The later step must depend on the producer.** Sibling steps writing into
+  one base directory in parallel are not a hand-off (82 warnings on
+  `fwh_osm_lz` before this rule).
+- **Parameters that name an input** (`input_path`, `planet_path`) do not
+  make a step a producer.
+
+Result: 9 warnings in 3 repos. Six are `BuildStateLowZoomMap`, whose
+`/scratch/output/lz-states` base is the one that stranded the US tile steps
+on another host on 2026-10-13; two are osm composed workflows defaulting to a
+`/Volumes/...` output directory no fleet container has; one (`fwh_genomics`
+`CachedCohortAnalysis`) is a false positive, since `gvcf_dir` is an input
+directory. With the osm groups removed, all five osm planet workflows are
+reported; with them, none.

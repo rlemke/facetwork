@@ -287,7 +287,7 @@ Notes for working with `fw`:
   catalogue lags the data by months (on 2026-11-23 no TOI listed a sector after 97),
   so a new sector's planet sample is usually EMPTY; that is expected, and it is what
   exposed the zero-iteration `foreach` bug fixed with this command.
-- **`fw util ffl-audit [--root PATH] [--json] [--no-contracts]`** — sweep every
+- **`fw util ffl-audit [--root PATH] [--json] [--no-contracts] [--no-handoffs]`** — sweep every
   `fwh_*` domain repo for drift against the CURRENT runtime, and exit non-zero
   if any is found (CI-usable). Domain packages live in their own repos and
   deploy baked into an image, so nothing forces them to keep up when a rule
@@ -305,6 +305,12 @@ Notes for working with `fw`:
   runs; `fwh_sensor_monitoring` had all six handlers dead with 48 tests green.
   Use `--root /opt` **inside a runner container** to audit the BAKED domains,
   which is what the fleet actually executes — local checkouts can be behind.
+  It also WARNS (never fails; `--no-handoffs` to skip) on a likely
+  **unpinned local hand-off**: a step writing to a location the source settles
+  as local (`""` or a host path; relative paths and parameters without a
+  default are left alone) and a later step that depends on it receiving that
+  location, with no shared `Colocate` group. Measured 2026-12-12: 9 warnings in
+  3 repos, 8 of them real. See [ffl-colocate.md §11](docs/architecture/ffl-colocate.md).
 - **`fw util memory-sync [-m MSG] [--dry]`** — commit + push this project's Claude
   memory directory (`~/.claude/projects/<slug>/memory`, where `<slug>` is the repo
   path with `/` and `_` replaced by `-`; override with `FW_MEMORY_DIR`) to its

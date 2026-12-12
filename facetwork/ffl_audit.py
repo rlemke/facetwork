@@ -34,6 +34,12 @@ Two checks, because the drift that actually bit this fleet was NOT in the FFL:
    branch never runs). One domain had all six handlers dead this way with 48
    tests green.
 
+Plus one WARNING that never changes the exit code: a likely unpinned local
+file hand-off between steps (``facetwork/colocate_audit.py``), i.e. a step
+that writes to a local location and a later step reading it with no shared
+``with Colocate`` group. A heuristic cannot see where a handler really
+writes, so it reports rather than fails.
+
 **Choosing the library set is the whole difficulty of check 1**, and both
 obvious answers are wrong:
 
@@ -172,6 +178,9 @@ class RepoResult:
     errors: list[str] = field(default_factory=list)
     deps: list[str] = field(default_factory=list)
     contract_hits: list[str] = field(default_factory=list)
+    #: Likely unpinned LOCAL file hand-offs between steps. Warnings: reported,
+    #: never a failure (a heuristic cannot see a handler's real write location).
+    handoffs: list[str] = field(default_factory=list)
 
     @property
     def failed(self) -> bool:
@@ -304,6 +313,7 @@ def audit(
     roots: list[str],
     *,
     check_contracts: bool = True,
+    check_handoffs: bool = True,
     python: str | None = None,
     cwd: str | None = None,
     repo_paths: list[str] | None = None,
@@ -371,9 +381,21 @@ def audit(
         out = (proc.stdout or "") + (proc.stderr or "")
         errs = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("Error:")]
         status = "ok" if proc.returncode == 0 and not errs else "drift"
+        handoffs: list[str] = []
+        if check_handoffs:
+            from facetwork.colocate_audit import handoffs_in_files
+
+            libs = [str(f) for d in deps for f in files[by_name[d].name] if str(f) not in own_paths]
+            handoffs = handoffs_in_files([str(f) for f in own], libs, relative_to=str(r))
         results.append(
             RepoResult(
-                r.name, len(own), status, errs, [d.replace("fwh_", "") for d in deps], contract_hits
+                r.name,
+                len(own),
+                status,
+                errs,
+                [d.replace("fwh_", "") for d in deps],
+                contract_hits,
+                handoffs,
             )
         )
     return results
@@ -389,10 +411,29 @@ def _report(results: list[RepoResult], *, quiet: bool) -> None:
         extra = f"   ({len(r.errors)} errors)" if r.errors else ""
         if r.contract_hits:
             extra += f"   [{len(r.contract_hits)} obsolete API]"
+        if r.handoffs:
+            extra += (
+                f"   ({len(r.handoffs)} warning)"
+                if len(r.handoffs) == 1
+                else f"   ({len(r.handoffs)} warnings)"
+            )
         print(f"{r.name:<26} {r.ffl_count:>4}  {mark:<7} {', '.join(r.deps)}{extra}")
 
     failures = [r for r in results if r.failed]
     print()
+    warned = [r for r in results if r.handoffs]
+    for r in warned:
+        print(f"--- {r.name} — likely unpinned local hand-off (warning)")
+        for h in r.handoffs:
+            print("   ", h)
+    if warned:
+        print(
+            "note (unpinned-local-handoff): a step writes files to a LOCAL location and a "
+            "later step uses that location, but nothing makes them run on one host. "
+            'Label both steps with Colocate(group = "…"), or write to the object store. '
+            "Warnings do not change the exit code. See docs/architecture/ffl-colocate.md."
+        )
+        print()
     if not failures:
         print(
             "ALL CLEAN — every domain validates against the current compiler "
@@ -451,6 +492,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="skip the obsolete-handler-API scan (FFL validation only)",
     )
+    p.add_argument(
+        "--no-handoffs",
+        action="store_true",
+        help="skip the unpinned-local-handoff warnings (steps sharing LOCAL files "
+        "without a Colocate group)",
+    )
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("-q", "--quiet", action="store_true", help="fewer error lines per repo")
     a = p.parse_args(argv)
@@ -460,7 +507,13 @@ def main(argv: list[str] | None = None) -> int:
         roots, paths = a.root, list(a.repo) + list(a.lib_repo)
     else:
         roots, paths = (a.root or [DEFAULT_ROOT]), None
-    results = audit(roots, check_contracts=not a.no_contracts, cwd=str(repo_root), repo_paths=paths)
+    results = audit(
+        roots,
+        check_contracts=not a.no_contracts,
+        check_handoffs=not a.no_handoffs,
+        cwd=str(repo_root),
+        repo_paths=paths,
+    )
 
     if not results:
         where = ", ".join(a.repo) if a.repo else ", ".join(roots)
@@ -478,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
                         "deps": r.deps,
                         "errors": r.errors,
                         "contract_hits": r.contract_hits,
+                        "handoffs": r.handoffs,
                     }
                     for r in results
                 ],
