@@ -310,7 +310,8 @@ Notes for working with `fw`:
   as local (`""` or a host path; relative paths and parameters without a
   default are left alone) and a later step that depends on it receiving that
   location, with no shared `Colocate` group. Measured 2026-12-12: 9 warnings in
-  3 repos, 8 of them real. See [ffl-colocate.md §11](docs/architecture/ffl-colocate.md).
+  3 repos; the 6 real ones (`fwh_osm_lz`) are fixed, the other 3 are false
+  positives. See [ffl-colocate.md §11](docs/architecture/ffl-colocate.md).
 - **`fw util memory-sync [-m MSG] [--dry]`** — commit + push this project's Claude
   memory directory (`~/.claude/projects/<slug>/memory`, where `<slug>` is the repo
   path with `/` and `_` replaced by `-`; override with `FW_MEMORY_DIR`) to its

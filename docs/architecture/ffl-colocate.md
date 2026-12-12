@@ -330,10 +330,18 @@ measured on the 39 domain repos, starting from 105 warnings:
 - **Parameters that name an input** (`input_path`, `planet_path`) do not
   make a step a producer.
 
-Result: 9 warnings in 3 repos. Six are `BuildStateLowZoomMap`, whose
-`/scratch/output/lz-states` base is the one that stranded the US tile steps
-on another host on 2026-10-13; two are osm composed workflows defaulting to a
-`/Volumes/...` output directory no fleet container has; one (`fwh_genomics`
-`CachedCohortAnalysis`) is a false positive, since `gvcf_dir` is an input
-directory. With the osm groups removed, all five osm planet workflows are
-reported; with them, none.
+Result: 9 warnings in 3 repos, 6 of them real. Six are
+`BuildStateLowZoomMap`, whose `/scratch/output/lz-states` base is the one
+that stranded the US tile steps on another host on 2026-10-13; fixed in
+`fwh_osm_lz` cc91476 (default now the relative `"lz-states"`; `lz_world`
+passes its own `s3://` base and is unchanged). Three are false positives:
+
+- `fwh_genomics` `CachedCohortAnalysis`: `gvcf_dir` is an input directory.
+- `fwh_osm` `ValidateAndSummarizeFromCache` and `OsmoseQualityCheckFromCache`
+  default `output_dir` to a `/Volumes/...` path, but both handlers write
+  through `resolve_output_dir`, which sends the file to the object store
+  whenever storage is remote and uses `output_dir` only as the fallback on a
+  host with local storage. The source cannot show that, so the audit cannot.
+
+With the osm groups removed, all five osm planet workflows are reported;
+with them, none.
