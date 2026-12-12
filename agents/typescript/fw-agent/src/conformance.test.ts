@@ -23,6 +23,7 @@
  */
 
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { Db, MongoClient } from "mongodb";
 import { MongoOps, failTransition } from "./mongo-ops";
@@ -85,7 +86,10 @@ live("against MongoDB", () => {
   let db: Db;
 
   beforeAll(async () => {
-    client = new MongoClient(MONGO_URL as string);
+    // Driver 7 loads its `os` adapter with a dynamic import(), which jest's
+    // CommonJS sandbox cannot run: the handshake then goes out without client
+    // metadata and the server refuses it. Hand it the module directly.
+    client = new MongoClient(MONGO_URL as string, { runtimeAdapters: { os } });
     await client.connect();
     db = client.db("fw_agent_conformance_ts_" + Math.random().toString(16).slice(2, 10));
   });
