@@ -244,7 +244,7 @@ def list_decided(store: Any, limit: int = 200) -> list[Approval]:
     audit trail; nothing is copied elsewhere that could drift from it."""
     rows = [_to_approval(store, d) for d in _approval_docs(store, _DECIDED_STATES)]
     rows = [a for a in rows if a.decision]
-    rows.sort(key=lambda a: a.decision.get("decided_at", 0), reverse=True)
+    rows.sort(key=lambda a: (a.decision or {}).get("decided_at", 0), reverse=True)
     return rows[:limit]
 
 
@@ -380,7 +380,8 @@ def replay(
     doc = _task_doc(store, task_id)
     if doc is None:
         return "undecided"
-    data = doc.get("data") if isinstance(doc.get("data"), dict) else {}
+    raw = doc.get("data")
+    data: dict = raw if isinstance(raw, dict) else {}
     decision = data.get(DECISION_KEY)
     if not decision or doc.get("state") not in _DECIDED_STATES:
         return "undecided"

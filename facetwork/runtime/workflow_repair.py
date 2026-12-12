@@ -53,7 +53,8 @@ def _replay_decided_approvals(
     waiting = []
     for d in docs:
         step = store.get_step(d.get("step_id", ""))
-        data = d.get("data") if isinstance(d.get("data"), dict) else {}
+        raw = d.get("data")
+        data: dict = raw if isinstance(raw, dict) else {}
         if (
             step is not None
             and step.state == "state.EventTransmit"

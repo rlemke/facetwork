@@ -36,7 +36,7 @@ _COLLAPSE_AT = 2000  # characters of payload JSON shown open
 def _can_decide(user) -> bool:
     from facetwork.runtime.entities.user import RIGHT_APPROVE
 
-    return user is not None and getattr(user, "email", "") and user.has_right(RIGHT_APPROVE)
+    return bool(user is not None and getattr(user, "email", "") and user.has_right(RIGHT_APPROVE))
 
 
 def _ago(ms: int) -> str:

@@ -350,8 +350,8 @@ class JSONEmitter:
         So the emitted clause carries the declaring facet's name, the way a
         yield carries its target.
         """
-        outer = getattr(self, "_decl_name", None)
-        self._decl_name = decl_name
+        outer: str | None = getattr(self, "_decl_name", None)
+        self._decl_name: str | None = decl_name
         try:
             return self._emit_body(body)
         finally:

@@ -481,7 +481,8 @@ class StatementCaptureBeginHandler(StateHandler):
         from .block_execution import FOREACH_MISSING_ATTR
 
         for block in self._partial_blocks.values():
-            info = block.attributes.get_param(FOREACH_MISSING_ATTR) or {}
+            raw = block.attributes.get_param(FOREACH_MISSING_ATTR)
+            info: dict = raw if isinstance(raw, dict) else {}
             into = info.get("into")
             owner = info.get("facet") or ""
             mine = (

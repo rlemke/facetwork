@@ -2821,7 +2821,10 @@ class FFLValidator:
         yield into it (the records and the yields would be merged into one
         list that means neither).
         """
-        partial = body.foreach.partial
+        foreach = body.foreach
+        if foreach is None or foreach.partial is None or body.block is None:
+            return
+        partial = foreach.partial
         returns = [
             p.name for p in (containing_sig.returns.params if containing_sig.returns else [])
         ]

@@ -71,6 +71,10 @@ class _ForeachPartialMixin:
     """`foreach … partial into NAME [max N]`, shared by the Begin handler (an
     empty collection completes there) and the Continue handler."""
 
+    # Provided by StateHandler, which every user of this mixin also extends.
+    context: Any
+    step: Any
+
     def _foreach_clause(self) -> dict:
         block_ast = self.context.get_block_ast(self.step) or {}
         foreach = block_ast.get("foreach")
