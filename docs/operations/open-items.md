@@ -11,7 +11,7 @@ Ordered by consequence, not effort. Last reviewed **2026-10-31** (status checked
 
 ## 1. Known defects with no fix yet
 
-### 1.1 No co-location primitive — steps that must share a host cannot say so
+### 1.1 No co-location primitive — steps that must share a host cannot say so — ✅ FIXED AND DEPLOYED (`with Colocate`, v578; osm migrated)
 
 `ExtractRegions` writes local files and `PublishExtracts` uploads them. No value
 flows that the compiler can see — only a path string, which means nothing on
@@ -27,12 +27,10 @@ co-location primitive and does not generalise.
 
 **Built and rolled out 2026-12-11:** [ffl-colocate.md](../architecture/ffl-colocate.md) — a
 `with Colocate(group = "…")` mixin pinned to a scratch-volume identity, with
-automatic re-run when the host is lost. The osm workflows still need migrating
-(§8 of that note). Until then:
-
-**The sound fix** is the one this codebase already uses elsewhere:
-`BuildAdminSet` does extract-and-publish in **one task**, explicitly "so there's
-no cross-host local-file handoff". The planet workflows should do the same.
+automatic re-run when the host is lost. The osm planet workflows use it since
+`fwh_osm` `ca4eb0c` (fleet image with domains at `773fb57`): ExtractRegions and
+PublishExtracts are one group in all five extract workflows. Not yet seen on the
+fleet: a lost host between the two steps, re-run from the extract.
 
 ### 1.2 Capability advertisement cannot see a LAZY import — ✅ FIXED AND DEPLOYED (v218)
 

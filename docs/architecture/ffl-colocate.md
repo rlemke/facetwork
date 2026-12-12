@@ -293,5 +293,11 @@ What differs from the design, and why:
 
 Live test on the fleet (2026-12-11): a three-step group of pure facets. The entry
 ran on a host whose runners advertise two scratch volumes, and both members
-required, and ran on, the entry's volume. Not done yet: the osm migration (§8),
-and a lost-host re-run on the fleet (covered only by tests).
+required, and ran on, the entry's volume. The osm migration (§8.1) is done in
+`fwh_osm` `ca4eb0c`: `BuildPlanetExtracts`, `BuildAdminExtracts`,
+`BuildRegionExtracts`, `RefreshContinents` (same hand-off, not listed in §8) and
+`RefreshChain`. In the two Refresh workflows the publish keeps its
+`dataset_planet_gb` floor next to the group: the group says "the extract's
+volume", the floor says "a runner that can see the planet tree". Not done yet:
+the `ffl-audit` warning (§8.3), and a lost-host re-run on the fleet (covered
+only by tests).
