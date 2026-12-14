@@ -4,9 +4,9 @@
 # Creates a virtual environment, installs dependencies, and verifies the setup.
 #
 # Usage:
-#   fw install repo              # install core + dev + test + dashboard + mcp
+#   fw install repo              # install core + dev + test + dashboard + mcp + mongodb
 #   fw install repo --minimal    # install core + test only
-#   fw install repo --full       # install all extras (including mongodb, hdfs)
+#   fw install repo --full       # install all extras (adds hdfs)
 #   fw install repo -h, --help   # show this help message
 
 source "$(dirname "${BASH_SOURCE[0]}")/../_helpers/_bootstrap.sh"
@@ -30,10 +30,12 @@ Bootstrap a local Python development environment for Facetwork.
 
 Options:
   --minimal    Install only core + test dependencies
-  --full       Install all extras including mongodb and hdfs
+  --full       Install all extras (the default set plus hdfs)
   -h, --help   Show this help message
 
-By default, installs core + dev + test + dashboard + mcp extras.
+By default, installs core + dev + test + dashboard + mcp + mongodb extras.
+mongodb is in the default because a runner, `fw ffl run` and `fw ffl approvals`
+all import pymongo: without it nothing can run a workflow.
 EOF
 }
 
@@ -117,8 +119,8 @@ case "$MODE" in
         "$VENV_PYTHON" -m pip install -e ".[dev,test,dashboard,mcp,mongodb,hdfs]" --quiet
         ;;
     *)
-        echo "Installing core + dev + test + dashboard + mcp dependencies..."
-        "$VENV_PYTHON" -m pip install -e ".[dev,test,dashboard,mcp]" --quiet
+        echo "Installing core + dev + test + dashboard + mcp + mongodb dependencies..."
+        "$VENV_PYTHON" -m pip install -e ".[dev,test,dashboard,mcp,mongodb]" --quiet
         ;;
 esac
 
@@ -156,14 +158,14 @@ if [[ "$MODE" != "minimal" ]]; then
     else
         echo "  mcp:        FAILED" >&2
     fi
-fi
-
-if [[ "$MODE" == "full" ]]; then
     if "$VENV_PYTHON" -c "import pymongo" &>/dev/null; then
         echo "  pymongo:    OK"
     else
         echo "  pymongo:    FAILED" >&2
     fi
+fi
+
+if [[ "$MODE" == "full" ]]; then
     if "$VENV_PYTHON" -c "import pyarrow" &>/dev/null; then
         echo "  pyarrow:    OK"
     else

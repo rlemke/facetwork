@@ -29,6 +29,8 @@ picture ─► Prepare ─► DescribePicture ─► WriteMotionPrompt ─► Ge
 
 ## Run it without a GPU or an LLM
 
+Starting from nothing (install, database, runner)? Follow [SETUP.md](SETUP.md).
+
 With nothing configured, both models are stand-ins: a template prompt, and a
 pan or zoom over the picture made with ffmpeg (the seed picks the camera move).
 That is enough to see the whole workflow work. Needs `ffmpeg`.
