@@ -30,6 +30,7 @@ Each subdirectory contains a complete working example with FFL source and a Pyth
 | [osm-equity](osm-equity/) | Digital divide & OSM mapping equity — a 5-phase study at census-tract scale on real Census/Overpass data |
 | [ray-delegate](ray-delegate/) | Delegation adapter: one event facet whose handler submits a job to a Ray cluster and waits for it (see [external-engine-delegation.md](../docs/architecture/external-engine-delegation.md)) |
 | [snakemake-delegate](snakemake-delegate/) | Delegation adapter: runs an existing Snakefile to completion as ONE step (D2, blocking with heartbeat) |
+| [picture-to-video](picture-to-video/) | A local image-to-video recipe as a workflow: LLM-written prompts, several takes queued on one GPU (`foreach … limit`), failed takes kept apart (`partial`), a person picks one (`fw.human.Approve`), then finishing and a provenance manifest. Runs without a GPU via ffmpeg stand-ins; plugs into Ollama/LM Studio and ComfyUI |
 | [repro-giab](repro-giab/) | Reproduction study from built-in facets only: does a variant-caller validation against GIAB HG001 v3.3.2 still hold on v4.2.1? (`fw.compare`) |
 | [repro-normals](repro-normals/) | Recompute NOAA's 1991–2020 Climate Normals from GHCN-Daily — tests the METHOD, not just whether two files differ |
 | [repro-galaxyzoo](repro-galaxyzoo/) | Reproduce Galaxy Zoo 1's published classification from the rule its own documentation states |

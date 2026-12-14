@@ -1,0 +1,261 @@
+/** Picture to video: a recipe someone found by trial and error, written down.
+  *
+  * The situation this example is for: a person turns photos into short videos
+  * with a local image-to-video model, steering it with prompts. Finding a
+  * recipe that works is exploration, and FFL does not help with that. Once a
+  * recipe works, FFL turns it into something that can be run again on the next
+  * picture, with the parts that hand-work keeps losing:
+  *
+  *   - several takes per picture, queued so they never overload the one GPU
+  *     (`foreach … limit $.gpu_slots`);
+  *   - a take that fails (out of GPU memory, a crashed model server) does not
+  *     throw away the ones that worked (`partial into failed max $.tolerate`);
+  *   - a person picks the take, and the run waits for them durably, through
+  *     restarts (`fw.human.Approve`), before the slow finishing step;
+  *   - every take records the prompt, seed, model and input picture that made
+  *     it, and the final video gets a run manifest (`fw.provenance`).
+  *
+  * The model and the LLM are configured on the RUNNER, not here (see the
+  * README): a local OpenAI-compatible LLM server (Ollama, LM Studio,
+  * llama.cpp) for the two prompt steps, and ComfyUI or any command line for the
+  * video. Unconfigured, both fall back to stand-ins that need no GPU: a
+  * template prompt, and a pan-and-zoom over the picture made with ffmpeg. The
+  * run says which it used: the manifest's run_mode is "mock" when anything was
+  * a stand-in.
+  *
+  * Files are LOCAL: `out_dir` must be a directory every runner doing this work
+  * can read (one machine, or a shared mount).
+  */
+namespace pic2video {
+    use fw.human
+    use fw.provenance
+
+    /** Copy the picture into the run's directory and record where it came
+      * from (a `.meta.json` beside the copy), so the final manifest can say
+      * exactly which picture this video came from. */
+    event facet Prepare(image: String, out_dir: String) => (picture: String, width: Int, height: Int, sha256: String)
+        with Effect(kind = "io") with Cost(tier = "free")
+
+    /** What is in the picture, in words: the first LLM step. Needs a vision
+      * model (FW_P2V_VISION_MODEL); the stand-in describes only the file. */
+    event facet DescribePicture(picture: String) => (description: String, backend: String, model: String)
+        with Effect(kind = "external") with Cost(tier = "cheap")
+
+    /** Turn the description and the goal into a prompt for the video model,
+      * plus a negative prompt: the second LLM step. */
+    event facet WriteMotionPrompt(description: String, goal: String, style: String = "") => (prompt: String, negative: String, backend: String, model: String)
+        with Effect(kind = "external") with Cost(tier = "cheap")
+
+    /** One take: the picture, the prompt and one seed in, a clip out. The
+      * file name is derived from all of them, so asking again for the same
+      * take reuses the clip instead of spending the GPU twice. */
+    event facet GenerateClip(
+        picture: String,
+        prompt: String,
+        negative: String = "",
+        prompt_backend: String = "",
+        seed: Int,
+        seconds: Int = 4,
+        out_dir: String
+    ) => (clip: String, seed: Int, backend: String, reused: Boolean, seconds_taken: Double)
+        with Effect(kind = "external") with Cost(tier = "expensive")
+        with Timeout(minutes = 90)
+
+    /** A frame from each take side by side in one image, left to right in
+      * take order, so the person choosing opens one file instead of four. */
+    event facet ContactSheet(clips: Json, out_dir: String) => (sheet: String, listing: String)
+        with Effect(kind = "io") with Cost(tier = "free")
+
+    /** Which take the person chose: the number they wrote as the approval
+      * comment. Fails, rather than guessing, when the comment names none. */
+    event facet PickTake(clips: Json, choice: String) => (clip: String, take: Int)
+        with Effect(kind = "pure") with Cost(tier = "free")
+
+    /** The slow step that only the chosen take gets: upscale, and lay music
+      * under it when given. Reports run_mode from what made the clip. */
+    event facet Finish(clip: String, music: String = "", out_dir: String, upscale: Int = 2) => (video: String, run_mode: String, width: Int, height: Int)
+        with Effect(kind = "io") with Cost(tier = "moderate")
+        with Timeout(minutes = 60)
+
+    /** One take per seed, at most `width` at a time (0 = all at once). A
+      * failed take becomes a record in `failed`; more than `tolerate`
+      * failures, or every take failing, still fails the step. */
+    facet GenerateTakes(
+        picture: String,
+        prompt: String,
+        negative: String,
+        prompt_backend: String,
+        seeds: Json,
+        seconds: Int,
+        out_dir: String,
+        width: Int,
+        tolerate: Int
+    ) => (clips: Json, failed: Json)
+        andThen foreach s in $.seeds limit $.width partial into failed max $.tolerate {
+            take = GenerateClip(
+                picture = $.picture,
+                prompt = $.prompt,
+                negative = $.negative,
+                prompt_backend = $.prompt_backend,
+                seed = $.s,
+                seconds = $.seconds,
+                out_dir = $.out_dir
+            )
+            yield GenerateTakes(clips += take.clip)
+        }
+
+    /** Wait for a person to pick a take, then finish only that one. A
+      * rejection is a value: the run completes with approved = false and no
+      * video, and says who decided. */
+    facet ChooseAndFinish(
+        picture: String,
+        clips: Json,
+        listing: String,
+        music: String,
+        out_dir: String,
+        upscale: Int,
+        timeout_hours: Int
+    ) => (
+        video: String,
+        approved: Boolean,
+        decided_by: String,
+        comment: String,
+        manifest: String,
+        complete: Boolean
+    ) andThen {
+        gate = fw.human.Approve(
+            subject = "Pick a take: approve with its number as the comment",
+            payload = $.listing,
+            timeout_hours = $.timeout_hours,
+            on_timeout = "reject"
+        ) andThen when {
+            case $.approved => {
+                pick = PickTake(clips = $$.clips, choice = $.comment)
+                done = Finish(clip = pick.clip, music = $$.music, out_dir = $$.out_dir, upscale = $$.upscale)
+                record = fw.provenance.Manifest(
+                    outputs = done.video,
+                    inputs = [$$.picture],
+                    run_mode = done.run_mode
+                )
+                yield ChooseAndFinish(
+                    video = done.video,
+                    approved = true,
+                    decided_by = $.decided_by,
+                    comment = $.comment,
+                    manifest = record.path,
+                    complete = record.complete
+                )
+            }
+            case _ => {
+                yield ChooseAndFinish(
+                    video = "",
+                    approved = false,
+                    decided_by = $.decided_by,
+                    comment = $.comment,
+                    manifest = "",
+                    complete = false
+                )
+            }
+        }
+    }
+
+    /** Takes only, no approval and no finishing: for trying a recipe on a
+      * picture, or for running a batch to look at later. */
+    workflow PreviewTakes(
+        image: String,
+        goal: String,
+        style: String = "",
+        seeds: Json = [1, 2, 3, 4],
+        seconds: Int = 4,
+        gpu_slots: Int = 1,
+        tolerate: Int = 2,
+        out_dir: String = "/tmp/fw-picture-to-video"
+    ) => (prompt: String, negative: String, clips: Json, failed: Json, sheet: String) andThen {
+        prep = Prepare(image = $.image, out_dir = $.out_dir)
+        seen = DescribePicture(picture = prep.picture)
+        motion = WriteMotionPrompt(description = seen.description, goal = $.goal, style = $.style)
+        takes = GenerateTakes(
+            picture = prep.picture,
+            prompt = motion.prompt,
+            negative = motion.negative,
+            prompt_backend = motion.backend,
+            seeds = $.seeds,
+            seconds = $.seconds,
+            out_dir = $.out_dir,
+            width = $.gpu_slots,
+            tolerate = $.tolerate
+        )
+        sheet = ContactSheet(clips = takes.clips, out_dir = $.out_dir)
+        yield PreviewTakes(
+            prompt = motion.prompt,
+            negative = motion.negative,
+            clips = takes.clips,
+            failed = takes.failed,
+            sheet = sheet.sheet
+        )
+    }
+
+    /** The whole recipe: describe, prompt, several takes, a person picks one,
+      * finish it, record how it was made. */
+    workflow PictureToVideo(
+        image: String,
+        goal: String,
+        style: String = "",
+        seeds: Json = [1, 2, 3, 4],
+        seconds: Int = 4,
+        gpu_slots: Int = 1,
+        tolerate: Int = 2,
+        music: String = "",
+        upscale: Int = 2,
+        timeout_hours: Int = 72,
+        out_dir: String = "/tmp/fw-picture-to-video"
+    ) => (
+        video: String,
+        approved: Boolean,
+        decided_by: String,
+        comment: String,
+        prompt: String,
+        clips: Json,
+        failed: Json,
+        sheet: String,
+        manifest: String,
+        complete: Boolean
+    ) andThen {
+        prep = Prepare(image = $.image, out_dir = $.out_dir)
+        seen = DescribePicture(picture = prep.picture)
+        motion = WriteMotionPrompt(description = seen.description, goal = $.goal, style = $.style)
+        takes = GenerateTakes(
+            picture = prep.picture,
+            prompt = motion.prompt,
+            negative = motion.negative,
+            prompt_backend = motion.backend,
+            seeds = $.seeds,
+            seconds = $.seconds,
+            out_dir = $.out_dir,
+            width = $.gpu_slots,
+            tolerate = $.tolerate
+        )
+        sheet = ContactSheet(clips = takes.clips, out_dir = $.out_dir)
+        chosen = ChooseAndFinish(
+            picture = prep.picture,
+            clips = takes.clips,
+            listing = sheet.listing,
+            music = $.music,
+            out_dir = $.out_dir,
+            upscale = $.upscale,
+            timeout_hours = $.timeout_hours
+        )
+        yield PictureToVideo(
+            video = chosen.video,
+            approved = chosen.approved,
+            decided_by = chosen.decided_by,
+            comment = chosen.comment,
+            prompt = motion.prompt,
+            clips = takes.clips,
+            failed = takes.failed,
+            sheet = sheet.sheet,
+            manifest = chosen.manifest,
+            complete = chosen.complete
+        )
+    }
+}
