@@ -575,6 +575,52 @@ class CatalogService:
         out.warnings = warnings
         return out
 
+    # =====================================================================
+    # drift — does a frozen revision still compile with today's compiler?
+    # =====================================================================
+
+    def program_sources(self, rev: CatalogRevision) -> list[tuple[str, str]]:
+        """The labelled sources a revision compiles from: each pinned library
+        (by slug, deepest first) then the revision's own FFL. Raises
+        CatalogError when a pinned revision is missing."""
+        texts: list[str] = []
+        labels: list[str] = []
+        self._gather_sources(rev.depends_on, set(), texts, set(), labels)
+        from .drift import OWN_SOURCE
+
+        out = list(zip(labels, texts))
+        if rev.ffl_source.strip():
+            out.append((OWN_SOURCE, rev.ffl_source))
+        return out
+
+    def check_compile(self, rev: CatalogRevision, *, cache: dict | None = None) -> Any:
+        """Recompile ``rev`` with today's compiler and judge it on what its entry
+        workflow reaches (a library on every declaration). Returns a
+        :class:`facetwork.catalog.drift.CompileVerdict`; never mutates ``rev``.
+
+        ``cache`` (optional, caller-owned) maps a program's sources to its
+        compile, so revisions sharing a library compile it once.
+        """
+        from .drift import STATE_UNKNOWN, CompileVerdict, compile_program, judge_entry
+
+        try:
+            sources = self.program_sources(rev)
+        except CatalogError as e:
+            return CompileVerdict(STATE_UNKNOWN, reason=str(e))
+        if not sources:
+            return CompileVerdict(STATE_UNKNOWN, reason="revision has no FFL and no pinned library")
+        key = hashlib.sha256(
+            "\x00".join(f"{label}\x01{text}" for label, text in sources).encode("utf-8")
+        ).hexdigest()
+        check = cache.get(key) if cache is not None else None
+        if check is None:
+            check = compile_program(sources)
+            if cache is not None:
+                cache[key] = check
+        entry = self._catalog.get_entry(rev.slug)
+        is_library = entry is not None and entry.kind == KIND_LIBRARY
+        return judge_entry(check, None if is_library else (rev.entry_workflow or None))
+
     def _missing_handlers(self, rev: CatalogRevision) -> list[str]:
         """Event facets this revision calls that have no loadable handler in the
         fleet's registry — calling them would dead-letter the run.
@@ -686,7 +732,11 @@ class CatalogService:
         seen: set[str],
         ordered: list[str],
         in_progress: set[str],
+        labels: list[str] | None = None,
     ) -> None:
+        """Append the FFL of every pinned library (deepest first, deduped by
+        slug) to ``ordered``. When ``labels`` is given, the slug of each is
+        appended to it in step, so a caller can tell the sources apart."""
         for pin in pins:
             if pin.slug in seen:
                 continue
@@ -696,10 +746,12 @@ class CatalogService:
             if rev is None:
                 raise CatalogError(f"pinned dependency revision missing: {pin.revision_id}")
             in_progress.add(pin.slug)
-            self._gather_sources(rev.depends_on, seen, ordered, in_progress)
+            self._gather_sources(rev.depends_on, seen, ordered, in_progress, labels)
             in_progress.discard(pin.slug)
             seen.add(pin.slug)
             ordered.append(rev.ffl_source)
+            if labels is not None:
+                labels.append(pin.slug)
 
     @staticmethod
     def _content_hash(ffl_source: str, pins: list[DependencyPin]) -> str:
@@ -1074,39 +1126,65 @@ def _build_call_graph(node: dict, prefix: str, graph: dict, kind: dict) -> None:
         _build_call_graph(ns, f"{prefix}{ns['name']}.", graph, kind)
 
 
-def _entry_event_facets(program: dict, entry: str) -> set[str]:
-    """Qualified names of event facets transitively reachable from the entry
-    workflow's body — the handlers a run of ``entry`` will actually need."""
+def _reach(program: dict, entry: str, *, conservative: bool = False) -> tuple[set[str], set[str]]:
+    """Walk calls from ``entry`` over a compiled program dict.
+
+    Returns ``(reached, events)``: every facet/workflow declaration visited
+    (including ``entry`` and the event facets it reaches) and the subset that
+    are event facets. Event facets are leaves: their bodies are not followed,
+    since a run dispatches them to a handler.
+
+    A call target is resolved by exact qualified name, else by short name,
+    preferring a declaration in the caller's own namespace. When a short name
+    is still ambiguous, ``conservative=False`` takes the last declaration seen
+    (the handler preflight's long-standing behaviour; the registry resolves
+    short names too), and ``conservative=True`` follows EVERY candidate. The
+    drift check uses the latter: reaching too much can only report a revision
+    stale that is not, while reaching too little would hide one that is.
+    """
     graph: dict[str, list[str]] = {}
     kind: dict[str, str] = {}
     _build_call_graph(program, "", graph, kind)
-    short: dict[str, str] = {}
-    for qn in graph:  # last-wins; ambiguity is rare and the registry resolves shorts too
-        short[qn.rsplit(".", 1)[-1]] = qn
+    by_short: dict[str, list[str]] = {}
+    for qn in graph:
+        by_short.setdefault(qn.rsplit(".", 1)[-1], []).append(qn)
 
-    def resolve(target: str) -> str | None:
-        return target if target in graph else short.get(target.rsplit(".", 1)[-1])
+    def resolve(target: str, caller: str | None) -> list[str]:
+        if target in graph:
+            return [target]
+        cands = by_short.get(target.rsplit(".", 1)[-1], [])
+        if len(cands) <= 1:
+            return cands
+        if caller and "." in caller:
+            ns = caller.rsplit(".", 1)[0]
+            local = [c for c in cands if c.rsplit(".", 1)[0] == ns]
+            if len(local) == 1:
+                return local
+        return list(cands) if conservative else [cands[-1]]
 
-    start = resolve(entry)
-    if start is None:
-        return set()
-    seen: set[str] = set()
-    queue = [start]
+    starts = resolve(entry, None)
+    reached: set[str] = set()
     events: set[str] = set()
+    queue = list(starts)
     while queue:
         cur = queue.pop()
-        if cur in seen:
+        if cur in reached:
             continue
-        seen.add(cur)
+        reached.add(cur)
+        if kind.get(cur) == "event" and cur not in starts:
+            events.add(cur)
+            continue
         for target in graph.get(cur, []):
-            q = resolve(target)
-            if q is None:
-                continue
-            if kind.get(q) == "event":
-                events.add(q)
-            elif q not in seen:
-                queue.append(q)
-    return events
+            for q in resolve(target, cur):
+                if q not in reached:
+                    queue.append(q)
+    return reached, events
+
+
+def _entry_event_facets(program: dict, entry: str) -> set[str]:
+    """Qualified names of event facets transitively reachable from the entry
+    workflow's body — the handlers a run of ``entry`` will actually need."""
+    return _reach(program, entry)[1]
 
 
 def _collect_call_targets(node: Any, acc: set[str] | None = None) -> list[str]:
