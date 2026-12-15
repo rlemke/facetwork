@@ -688,6 +688,7 @@ Sizes: S ≈ days, M ≈ 1–3 weeks, L ≈ a month or more.
   signal when a library or catalog change makes composition worse.
 
 **8. Catalog lifecycle: drift re-validation and semantic match. (S–M)**
+*Drift half designed 2026-12-15: [catalog-drift-revalidation.md](catalog-drift-revalidation.md) (148 of 181 published revisions fail today's compiler; about 21 actually reach a failing declaration).*
 - *What:* A scheduled job re-compiles every published catalog revision against
   the current library and current handler registrations, and marks it `stale`
   with the rule ID that failed. Add embedding similarity to `CatalogService.match`

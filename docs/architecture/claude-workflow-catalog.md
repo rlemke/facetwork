@@ -174,6 +174,9 @@ degrades to an "unavailable" notice. The grouping is backed by
 
 ## What's not here yet
 
+- Re-checking stored revisions when the compiler or fleet changes (designed:
+  [catalog-drift-revalidation.md](catalog-drift-revalidation.md)).
+
 - Semantic/embedding search (current search is tags + keyword ranking).
 - The handler preflight catches a missing / unimportable handler module +
   entrypoint, but a broken *lazy* import inside a dispatched handler body still
