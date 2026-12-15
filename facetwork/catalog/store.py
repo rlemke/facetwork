@@ -31,7 +31,7 @@ import copy
 from dataclasses import asdict
 from typing import Any, Protocol
 
-from .entities import CatalogEntry, CatalogRevision, DependencyPin
+from .entities import CatalogEntry, CatalogRevision, CheckRecord, DependencyPin
 
 
 class CatalogStore(Protocol):
@@ -45,6 +45,9 @@ class CatalogStore(Protocol):
     def get_revision_by_version(self, slug: str, version: int) -> CatalogRevision | None: ...
     def find_revision_by_hash(self, slug: str, content_hash: str) -> CatalogRevision | None: ...
     def save_revision(self, revision: CatalogRevision) -> None: ...
+    def get_check(self, revision_id: str) -> CheckRecord | None: ...
+    def save_check(self, record: CheckRecord) -> None: ...
+    def list_checks(self) -> list[CheckRecord]: ...
 
 
 # ---------------------------------------------------------------------------
@@ -84,6 +87,21 @@ def _doc_to_revision(doc: dict) -> CatalogRevision:
     )
 
 
+def _doc_to_check(doc: dict) -> CheckRecord:
+    return CheckRecord(
+        revision_id=doc["revision_id"],
+        slug=doc["slug"],
+        version=doc["version"],
+        status=doc.get("status", "draft"),
+        checked_at=doc.get("checked_at", 0),
+        checker=doc.get("checker", {}),
+        compile=doc.get("compile", {}),
+        stale=doc.get("stale", False),
+        stale_since=doc.get("stale_since"),
+        acknowledged=doc.get("acknowledged"),
+    )
+
+
 def _entry_to_doc(entry: CatalogEntry) -> dict:
     return asdict(entry)
 
@@ -116,6 +134,7 @@ class InMemoryCatalogStore:
     def __init__(self) -> None:
         self._entries: dict[str, CatalogEntry] = {}
         self._revisions: dict[str, CatalogRevision] = {}
+        self._checks: dict[str, CheckRecord] = {}
 
     def get_entry(self, slug: str) -> CatalogEntry | None:
         e = self._entries.get(slug)
@@ -151,6 +170,16 @@ class InMemoryCatalogStore:
     def save_revision(self, revision: CatalogRevision) -> None:
         self._revisions[revision.revision_id] = copy.deepcopy(revision)
 
+    def get_check(self, revision_id: str) -> CheckRecord | None:
+        c = self._checks.get(revision_id)
+        return copy.deepcopy(c) if c else None
+
+    def save_check(self, record: CheckRecord) -> None:
+        self._checks[record.revision_id] = copy.deepcopy(record)
+
+    def list_checks(self) -> list[CheckRecord]:
+        return [copy.deepcopy(c) for c in self._checks.values()]
+
 
 # ---------------------------------------------------------------------------
 # MongoDB implementation
@@ -166,6 +195,7 @@ class MongoCatalogStore:
 
     ENTRIES = "claude_workflows"
     REVISIONS = "claude_workflow_revisions"
+    CHECKS = "claude_workflow_checks"
 
     def __init__(self, db: Any) -> None:
         self._db = db
@@ -173,6 +203,7 @@ class MongoCatalogStore:
         self._db[self.REVISIONS].create_index("revision_id", unique=True)
         self._db[self.REVISIONS].create_index([("slug", 1), ("version", 1)], unique=True)
         self._db[self.REVISIONS].create_index([("slug", 1), ("content_hash", 1)])
+        self._db[self.CHECKS].create_index("revision_id", unique=True)
 
     def get_entry(self, slug: str) -> CatalogEntry | None:
         doc = self._db[self.ENTRIES].find_one({"slug": slug})
@@ -204,3 +235,15 @@ class MongoCatalogStore:
         self._db[self.REVISIONS].replace_one(
             {"revision_id": revision.revision_id}, _revision_to_doc(revision), upsert=True
         )
+
+    def get_check(self, revision_id: str) -> CheckRecord | None:
+        doc = self._db[self.CHECKS].find_one({"revision_id": revision_id})
+        return _doc_to_check(doc) if doc else None
+
+    def save_check(self, record: CheckRecord) -> None:
+        self._db[self.CHECKS].replace_one(
+            {"revision_id": record.revision_id}, asdict(record), upsert=True
+        )
+
+    def list_checks(self) -> list[CheckRecord]:
+        return [_doc_to_check(d) for d in self._db[self.CHECKS].find()]

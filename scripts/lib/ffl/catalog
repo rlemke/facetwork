@@ -9,6 +9,7 @@
 #   fw ffl catalog import path/to/workflow.ffl --slug demo.x --publish
 #   fw ffl catalog import examples/dir/ --tags imported
 #   fw ffl catalog import-package osm-geocoder --tags osm
+#   fw ffl catalog check [SLUG ...] [--json] [--no-record]   # drift vs today's compiler
 #
 # Connects to MongoDB via .env (FW_MONGODB_URL etc.).
 

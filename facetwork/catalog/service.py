@@ -621,6 +621,37 @@ class CatalogService:
         is_library = entry is not None and entry.kind == KIND_LIBRARY
         return judge_entry(check, None if is_library else (rev.entry_workflow or None))
 
+    def check_revisions(
+        self,
+        slugs: list[str] | None = None,
+        *,
+        record: bool = True,
+        now_ms: int | None = None,
+    ) -> list[Any]:
+        """Re-validate every revision of ``slugs`` (default: the whole catalog)
+        and return a :class:`CheckRecord` per revision, oldest version first.
+
+        With ``record`` (the default) each record replaces the previous one in
+        the store, carrying ``stale_since`` and ``acknowledged`` forward. Revisions
+        are never touched. Revisions sharing a library compile it once.
+        """
+        from .drift import checker_identity, next_record
+
+        now = now_ms if now_ms is not None else _now_ms()
+        checker = checker_identity()
+        wanted = slugs if slugs else sorted(e.slug for e in self._catalog.list_entries())
+        cache: dict = {}
+        out: list[Any] = []
+        for slug in wanted:
+            for rev in self._catalog.get_revisions_for_slug(slug):
+                verdict = self.check_compile(rev, cache=cache)
+                prev = self._catalog.get_check(rev.revision_id)
+                rec = next_record(prev, rev, verdict, now_ms=now, checker=checker)
+                if record:
+                    self._catalog.save_check(rec)
+                out.append(rec)
+        return out
+
     def _missing_handlers(self, rev: CatalogRevision) -> list[str]:
         """Event facets this revision calls that have no loadable handler in the
         fleet's registry — calling them would dead-letter the run.

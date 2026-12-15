@@ -246,3 +246,95 @@ def test_check_compile_never_mutates_the_revision():
         stored.flow_id,
         stored.content_hash,
     ) == before
+
+
+# ---------------------------------------------------------------------------
+# Check records: what is stored, and what survives a re-check
+# ---------------------------------------------------------------------------
+
+
+def _record(svc, slug):
+    return [r for r in svc.check_revisions([slug], now_ms=1000) if r.slug == slug][0]
+
+
+def test_check_revisions_records_a_verdict_per_revision():
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Good", "Bad"])
+    recs = {r.slug: r for r in svc.check_revisions(now_ms=1000)}
+    assert recs["drift.lib.Good"].stale is False
+    assert recs["drift.lib.Bad"].stale is True
+    assert recs["drift.lib.Bad"].stale_since == 1000
+    assert recs["drift.lib.Bad"].compile["findings"][0]["decl"] == "drift.lib.Bad"
+    assert recs["drift.lib"].stale is True  # the library itself, judged whole
+    stored = svc._catalog.get_check(recs["drift.lib.Bad"].revision_id)
+    assert stored is not None and stored.stale
+    assert "facetwork_version" in stored.checker
+
+
+def test_no_record_writes_nothing():
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Bad"])
+    svc.check_revisions(record=False)
+    assert svc._catalog.list_checks() == []
+
+
+def test_stale_since_survives_a_recheck_and_clears_when_fixed():
+    svc = _svc()
+    revs = _lib_and_thin(svc, "drift.lib", LIB, ["Bad"])
+    rid = revs["Bad"].revision_id
+    svc.check_revisions(["drift.lib.Bad"], now_ms=1000)
+    again = svc.check_revisions(["drift.lib.Bad"], now_ms=5000)[0]
+    assert again.stale_since == 1000  # not reset by the second look
+    assert again.checked_at == 5000
+
+    # Fix the library underneath (as a newer compiler accepting it would).
+    lib = svc._catalog.get_revision(revs["Bad"].depends_on[0].revision_id)
+    lib.ffl_source = LIB.replace("nosuch.y", "s.y")
+    svc._catalog.save_revision(lib)
+    fixed = svc.check_revisions(["drift.lib.Bad"], now_ms=9000)[0]
+    assert fixed.revision_id == rid
+    assert fixed.stale is False and fixed.stale_since is None
+
+
+def test_acknowledgement_survives_while_stale_and_clears_on_recovery():
+    svc = _svc()
+    revs = _lib_and_thin(svc, "drift.lib", LIB, ["Bad"])
+    rec = svc.check_revisions(["drift.lib.Bad"], now_ms=1000)[0]
+    rec.acknowledged = {"by": "someone", "at": 1500, "note": "fix pending"}
+    svc._catalog.save_check(rec)
+
+    assert svc.check_revisions(["drift.lib.Bad"], now_ms=2000)[0].acknowledged is not None
+
+    lib = svc._catalog.get_revision(revs["Bad"].depends_on[0].revision_id)
+    lib.ffl_source = LIB.replace("nosuch.y", "s.y")
+    svc._catalog.save_revision(lib)
+    assert svc.check_revisions(["drift.lib.Bad"], now_ms=3000)[0].acknowledged is None
+
+
+def test_an_unknown_verdict_keeps_what_was_known():
+    svc = _svc()
+    revs = _lib_and_thin(svc, "drift.lib", LIB, ["Bad"])
+    svc.check_revisions(["drift.lib.Bad"], now_ms=1000)
+    # The pinned library vanishes: today's check cannot say anything.
+    rev = svc._catalog.get_revision(revs["Bad"].revision_id)
+    rev.depends_on[0].revision_id = "gone"
+    svc._catalog.save_revision(rev)
+    rec = svc.check_revisions(["drift.lib.Bad"], now_ms=2000)[0]
+    assert rec.compile["state"] == STATE_UNKNOWN
+    assert rec.stale is True and rec.stale_since == 1000
+
+
+def test_cli_check_prints_only_what_is_not_current(capsys):
+    import argparse
+
+    from facetwork.catalog.cli import _cmd_check
+
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Good", "Bad"])
+    rc = _cmd_check(svc, argparse.Namespace(slug=[], json=False, no_record=False))
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "STALE    drift.lib.Bad v1" in out
+    assert "REF_UNDEFINED_STEP in drift.lib.Bad" in out
+    assert "drift.lib.Good" not in out
+    assert "checked 3 revision(s)" in out

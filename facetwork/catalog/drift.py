@@ -232,3 +232,76 @@ def judge_entry(check: ProgramCheck, entry: str | None) -> CompileVerdict:
         )
     mine = [f for f in check.findings if f.decl is None or f.decl in reached]
     return CompileVerdict(STATE_FAIL if mine else STATE_OK, mine, program_errors=total)
+
+
+def checker_identity() -> dict:
+    """What is doing the judging: the facetwork version and, when this code
+    runs from a git checkout, its commit. Recorded on every check, because a
+    verdict from a compiler older than the fleet's is not a verdict about the
+    fleet (docs/architecture/catalog-drift-revalidation.md §7)."""
+    import os
+    import subprocess
+    from pathlib import Path
+
+    import facetwork
+
+    ident: dict = {"facetwork_version": getattr(facetwork, "__version__", "")}
+    sha = os.environ.get("FW_GIT_SHA", "")
+    if not sha:
+        repo = Path(facetwork.__file__).resolve().parent.parent
+        if (repo / ".git").exists():
+            try:
+                sha = subprocess.run(
+                    ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                ).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                sha = ""
+    ident["git_sha"] = sha
+    return ident
+
+
+def next_record(
+    prev: Any,
+    rev: Any,
+    verdict: CompileVerdict,
+    *,
+    now_ms: int,
+    checker: dict,
+) -> Any:
+    """The check record that replaces ``prev`` (None on a first check).
+
+    - ``stale_since`` survives re-checks while the revision stays stale, and is
+      cleared once it compiles, so it always answers "stale since when".
+    - ``acknowledged`` survives while stale and is cleared once it compiles, so
+      a relapse is news again.
+    - An UNKNOWN verdict says nothing new: it keeps the previous stale flag and
+      date rather than overwriting knowledge with ignorance.
+    """
+    from .entities import CheckRecord
+
+    if verdict.state == STATE_UNKNOWN:
+        stale = bool(prev.stale) if prev else False
+        since = prev.stale_since if prev else None
+        ack = prev.acknowledged if prev else None
+    elif verdict.state == STATE_FAIL:
+        stale = True
+        since = prev.stale_since if (prev and prev.stale and prev.stale_since) else now_ms
+        ack = prev.acknowledged if (prev and prev.stale) else None
+    else:
+        stale, since, ack = False, None, None
+    return CheckRecord(
+        revision_id=rev.revision_id,
+        slug=rev.slug,
+        version=rev.version,
+        status=rev.status,
+        checked_at=now_ms,
+        checker=dict(checker),
+        compile=verdict.to_dict(),
+        stale=stale,
+        stale_since=since,
+        acknowledged=ack,
+    )

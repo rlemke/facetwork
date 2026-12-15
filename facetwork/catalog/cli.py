@@ -21,6 +21,7 @@
     python -m facetwork.catalog.cli import path/to/workflow.ffl --slug demo.x --publish
     python -m facetwork.catalog.cli import examples/dir/ --tags imported
     python -m facetwork.catalog.cli import-package osm-geocoder --tags osm
+    python -m facetwork.catalog.cli check [SLUG ...] [--json] [--no-record]
 
 Connects to MongoDB via the FFL config (FW_MONGODB_URL etc.).
 """
@@ -172,7 +173,76 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="list_only",
         help="List the packages that would be imported, then exit",
     )
+    pc = sub.add_parser(
+        "check",
+        help="Re-validate revisions against today's compiler (drift); record the verdicts",
+    )
+    pc.add_argument("slug", nargs="*", help="Only these entries (default: the whole catalog)")
+    pc.add_argument("--json", action="store_true", help="Machine-readable JSON output")
+    pc.add_argument(
+        "--no-record", action="store_true", help="Report only; do not write check records"
+    )
     return p
+
+
+def _fmt_ms(ms: int | None) -> str:
+    if not ms:
+        return "-"
+    import datetime
+
+    return datetime.datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d %H:%M")
+
+
+def _cmd_check(svc: Any, args: argparse.Namespace) -> int:
+    """Re-validate and report. Prints only what is not current, then a summary;
+    a clean run that prints a line per revision is a run nobody reads."""
+    import json
+    import time
+    from collections import Counter
+
+    t0 = time.monotonic()
+    records = svc.check_revisions(args.slug or None, record=not args.no_record)
+    elapsed = time.monotonic() - t0
+
+    if args.json:
+        from dataclasses import asdict
+
+        print(json.dumps([asdict(r) for r in records], indent=2))
+        return 0
+
+    for r in records:
+        state = r.compile.get("state")
+        if state == "ok":
+            continue
+        findings = r.compile.get("findings", [])
+        if state == "unknown":
+            print(f"UNKNOWN  {r.slug} v{r.version} ({r.status}): {r.compile.get('reason', '')}")
+            continue
+        first = findings[0] if findings else {}
+        where = first.get("decl") or f"{first.get('source', '?')} line {first.get('line')}"
+        more = f" (+{len(findings) - 1} more)" if len(findings) > 1 else ""
+        ack = "  [acknowledged]" if r.acknowledged else ""
+        print(
+            f"STALE    {r.slug} v{r.version} ({r.status}) since {_fmt_ms(r.stale_since)}: "
+            f"{first.get('rule_id', '?')} in {where}{more}{ack}"
+        )
+
+    tally: Counter = Counter()
+    for r in records:
+        state = r.compile.get("state")
+        label = "current" if state == "ok" else ("unknown" if state == "unknown" else "stale")
+        tally[(r.status, label)] += 1
+    checker = records[0].checker if records else {}
+    sha = (checker.get("git_sha") or "")[:8] or "unknown commit"
+    print(
+        f"\nchecked {len(records)} revision(s) in {elapsed:.1f}s with facetwork "
+        f"{checker.get('facetwork_version', '?')} @ {sha}"
+        + ("" if not args.no_record else "  (not recorded)")
+    )
+    for status in ("published", "draft"):
+        parts = [f"{tally[(status, k)]} {k}" for k in ("current", "stale", "unknown")]
+        print(f"  {status:<10} " + ", ".join(parts))
+    return 0
 
 
 def _fmt_row(s: dict) -> str:
@@ -355,6 +425,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "import-all":
         return _cmd_import_all(svc, args)
+
+    if args.cmd == "check":
+        return _cmd_check(svc, args)
 
     if args.cmd == "backup":
         summary = backup.export_to_file(svc, args.outfile)
