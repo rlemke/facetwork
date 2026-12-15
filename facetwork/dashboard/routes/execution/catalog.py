@@ -145,6 +145,7 @@ def catalog_run(
     version: str = Form(""),
     inputs_json: str = Form("{}"),
     allow_unpublished: str = Form(""),
+    allow_stale: str = Form(""),
     store=Depends(get_store),
 ):
     """Pin a revision and submit a bootstrap run with the given inputs."""
@@ -161,6 +162,7 @@ def catalog_run(
             version=_parse_version(version),
             inputs=inputs,
             allow_unpublished=bool(allow_unpublished),
+            allow_stale=bool(allow_stale),
         )
     except Exception as e:
         return RedirectResponse(f"/v3/catalog/{slug}?error={str(e)[:200]}", status_code=303)

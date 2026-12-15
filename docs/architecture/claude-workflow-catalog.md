@@ -174,8 +174,12 @@ degrades to an "unavailable" notice. The grouping is backed by
 
 ## What's not here yet
 
-- Re-checking stored revisions when the compiler or fleet changes (designed:
-  [catalog-drift-revalidation.md](catalog-drift-revalidation.md)).
+- Retiring revisions and a standing alarm on catalog drift. The check itself
+  ships: `fw ffl catalog check` recompiles every revision with today's compiler
+  and records a verdict per revision; `run` refuses a revision whose entry
+  workflow reaches a declaration that no longer compiles (`allow_stale` for an
+  attended run), and `fw_catalog_match` never says `reuse` for one. See
+  [catalog-drift-revalidation.md](catalog-drift-revalidation.md).
 
 - Semantic/embedding search (current search is tags + keyword ranking).
 - The handler preflight catches a missing / unimportable handler module +

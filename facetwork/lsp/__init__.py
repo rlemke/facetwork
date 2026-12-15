@@ -714,6 +714,7 @@ class CatalogRequests:
                 version=p.get("version"),
                 inputs=p.get("inputs") or {},
                 allow_unpublished=bool(p.get("allow_unpublished", False)),
+                allow_stale=bool(p.get("allow_stale", False)),
             )
         raise CatalogError(f"unknown catalog method {method}")
 

@@ -1,6 +1,9 @@
 # Catalog drift re-validation (design)
 
-**Status:** design, 2026-12-15. Not built. This is item 8 of the ranked list in
+**Status:** steps 1–3 of §9 built 2026-12-15 (attributed compile verdict,
+`claude_workflow_checks` + `fw ffl catalog check`, the `run` gate with
+`allow_stale` and the `match` demotion). Not yet: `retired` / `ack`, the selfcheck
+leg, `serve`, signatures. This is item 8 of the ranked list in
 [agentic-landscape-2026.md](agentic-landscape-2026.md) §5. The semantic-match half
 of that item is a separate piece of work and is not covered here.
 

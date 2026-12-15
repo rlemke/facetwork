@@ -676,6 +676,9 @@ def create_server(
                     "Re-running with different inputs re-uses the IDENTICAL pinned "
                     "revision. Default path requires a PUBLISHED revision; pass "
                     "allow_unpublished=true for an attended test of a draft. "
+                    "A revision that no longer compiles with today's compiler is "
+                    "refused (blocked, with the rule and declaration); "
+                    "allow_stale=true runs it anyway, attended. "
                     "Returns {runner_id, task_id, version, workflow} or "
                     "{ok:false, blocked, error}."
                 ),
@@ -691,6 +694,10 @@ def create_server(
                         "allow_unpublished": {
                             "type": "boolean",
                             "description": "Attended run of a draft",
+                        },
+                        "allow_stale": {
+                            "type": "boolean",
+                            "description": "Attended run of a revision today's compiler rejects",
                         },
                     },
                     "required": ["slug"],
@@ -1811,6 +1818,7 @@ def _tool_catalog_run(arguments: dict[str, Any], get_store: Any) -> list[TextCon
             version=arguments.get("version"),
             inputs=arguments.get("inputs"),
             allow_unpublished=bool(arguments.get("allow_unpublished", False)),
+            allow_stale=bool(arguments.get("allow_stale", False)),
         )
         res["ok"] = True
         return _catalog_text(res)

@@ -71,23 +71,31 @@ LIB_TRANSITIVE = """namespace drift.deep {
 }"""
 
 
+def _as_saved(src: str) -> str:
+    """The version of a test library that compiled when it was saved: the
+    deliberate breakage in each fixture undone."""
+    return (
+        src.replace("nosuch.y", "s.y")
+        .replace("gone.y", "s.y")
+        .replace("\n    use no.such.namespace", "")
+    )
+
+
 def _lib_and_thin(svc, lib_slug: str, lib_src: str, entries: list[str]) -> dict:
     """Save a library and one thin workflow entry per name (empty own FFL, a
     single pin on the library) — the shape import-package produces.
 
     The drift case is a library that compiled when it was saved and does not
     compile under today's rules. Rules cannot be rolled back in a test, so the
-    library is saved and published from a placeholder that compiles, and the
-    stored revision's FFL is then replaced with ``lib_src``: exactly what the
-    check sees in production, a frozen body today's validator rejects.
+    library and its thin entries are saved (and the library published) from a
+    version that compiles, and the stored library FFL is then replaced with
+    ``lib_src``: exactly what the check sees in production, a frozen body
+    today's validator rejects. Check records written by those saves are then
+    dropped, modelling revisions that predate the drift check.
     """
-    placeholder = f"namespace {lib_slug}.placeholder {{ event facet P(x: String) => (y: String) }}"
-    saved = svc.save(lib_slug, ffl_source=placeholder, kind="library")
+    saved = svc.save(lib_slug, ffl_source=_as_saved(lib_src), kind="library")
     assert saved.ok and saved.is_valid, saved
     svc.publish(lib_slug)
-    lib_rev = svc._catalog.get_revision(saved.revision_id)
-    lib_rev.ffl_source = lib_src
-    svc._catalog.save_revision(lib_rev)
     out = {}
     for name in entries:
         r = svc.save(
@@ -96,8 +104,12 @@ def _lib_and_thin(svc, lib_slug: str, lib_src: str, entries: list[str]) -> dict:
             depends_on=[{"slug": lib_slug}],
             entry_workflow=name,
         )
-        assert r.ok, r.error
+        assert r.ok and r.is_valid, r
         out[name] = svc._catalog.get_revision(r.revision_id)
+    lib_rev = svc._catalog.get_revision(saved.revision_id)
+    lib_rev.ffl_source = lib_src
+    svc._catalog.save_revision(lib_rev)
+    svc._catalog._checks.clear()
     return out
 
 
@@ -338,3 +350,81 @@ def test_cli_check_prints_only_what_is_not_current(capsys):
     assert "REF_UNDEFINED_STEP in drift.lib.Bad" in out
     assert "drift.lib.Good" not in out
     assert "checked 3 revision(s)" in out
+
+
+# ---------------------------------------------------------------------------
+# Consumers: run refuses a stale body, match never says "reuse" for one
+# ---------------------------------------------------------------------------
+
+
+def _published_thin(svc, name):
+    revs = _lib_and_thin(svc, "drift.lib", LIB, [name])
+    svc.publish(f"drift.lib.{name}")
+    return revs[name]
+
+
+def test_run_refuses_a_revision_that_no_longer_compiles():
+    import pytest
+
+    from facetwork.catalog import CatalogRunBlocked
+
+    svc = _svc()
+    _published_thin(svc, "Bad")
+    with pytest.raises(CatalogRunBlocked) as e:
+        svc.run("drift.lib.Bad")
+    msg = str(e.value)
+    assert "no longer compiles" in msg
+    assert "REF_UNDEFINED_STEP in drift.lib.Bad" in msg
+    assert "allow_stale" in msg
+
+
+def test_allow_stale_runs_it_anyway():
+    svc = _svc()
+    _published_thin(svc, "Bad")
+    res = svc.run("drift.lib.Bad", allow_stale=True)
+    assert res["runner_id"]
+
+
+def test_run_of_a_current_thin_entry_is_not_blocked_by_its_librarys_other_errors():
+    svc = _svc()
+    _published_thin(svc, "Good")
+    assert svc.run("drift.lib.Good")["runner_id"]
+
+
+def test_match_demotes_a_stale_best_candidate_to_review():
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Bad"])
+    entry = svc._catalog.get_entry("drift.lib.Bad")
+    entry.title = "geocode addresses into points"
+    svc._catalog.save_entry(entry)
+    svc.check_revisions()
+    res = svc.match("geocode addresses into points")
+    assert res["best"]["slug"] == "drift.lib.Bad"
+    assert res["best"]["drift"]["state"] == "stale"
+    assert res["verdict"] == "review"
+    assert "no longer compiles" in res["verdict_reason"]
+
+
+def test_match_still_reuses_a_current_candidate():
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Good"])
+    entry = svc._catalog.get_entry("drift.lib.Good")
+    entry.title = "geocode addresses into points"
+    svc._catalog.save_entry(entry)
+    svc.check_revisions()
+    res = svc.match("geocode addresses into points")
+    assert res["verdict"] == "reuse"
+    assert res["best"]["drift"]["state"] == "current"
+
+
+def test_a_never_checked_revision_reads_unknown_not_current():
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Good"])  # drops the save-time checks
+    assert svc.get("drift.lib.Good")["drift"]["state"] == "unknown"
+
+
+def test_save_records_a_first_verdict():
+    svc = _svc()
+    r = svc.save("drift.own", ffl_source=LIB, entry_workflow="Good")
+    rec = svc._catalog.get_check(r.revision_id)
+    assert rec is not None and rec.compile["state"] == STATE_OK

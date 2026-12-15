@@ -187,6 +187,23 @@ class CatalogService:
         self._upsert_entry(
             slug, kind, title, description, tags, effective_author, version, teams=mixin_teams
         )
+        # A new revision starts with a verdict, so it reads current (or stale)
+        # rather than "never checked". Best effort: a failed check must not
+        # lose a save that has already been written.
+        try:
+            from .drift import checker_identity, next_record
+
+            self._catalog.save_check(
+                next_record(
+                    None,
+                    rev,
+                    self.check_compile(rev),
+                    now_ms=rev.created_at,
+                    checker=checker_identity(),
+                )
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
         return SaveResult(
             ok=True,
@@ -253,8 +270,10 @@ class CatalogService:
             score = self._score(q, entry, rev)
             if q and score == 0:
                 continue
-            out.append((score, self._summary(entry, rev)))
-        out.sort(key=lambda x: (-x[0], x[1]["slug"]))
+            summary = self._summary(entry, rev)
+            summary["drift"] = self._drift_summary(rev)
+            out.append((score, summary))
+        out.sort(key=lambda x: (-x[0], x[1]["drift"]["state"] == "stale", x[1]["slug"]))
         return [s for _, s in out]
 
     def match(
@@ -294,17 +313,32 @@ class CatalogService:
             summary["summary"] = rev.summary
             summary["confidence"] = round(len(hit) / len(terms), 2) if terms else 0.0
             summary["matched_terms"] = sorted(hit)
+            summary["drift"] = self._drift_summary(rev)
             ranked.append((score, summary))
 
-        ranked.sort(key=lambda x: (-x[0], x[1]["slug"]))
+        # A stale revision ranks below a current one at equal score: it would
+        # not run as recorded, so it is the weaker answer to the same request.
+        ranked.sort(key=lambda x: (-x[0], x[1]["drift"]["state"] == "stale", x[1]["slug"]))
         candidates = [s for _, s in ranked]
         best = candidates[0] if candidates else None
         best_conf = best["confidence"] if best else 0.0
         verdict = _match_verdict(best_conf) if terms else "author_new"
+        verdict_reason = ""
+        if verdict == "reuse" and best is not None and best["drift"]["state"] == "stale":
+            # Never "reuse" a body today's compiler rejects: the best it gets is
+            # a look, with the reason in front of the reader.
+            verdict = "review"
+            first = (best["drift"].get("findings") or [{}])[0]
+            verdict_reason = (
+                f"best match {best['slug']} v{best.get('version')} no longer compiles "
+                f"({first.get('rule_id', '?')} in {first.get('decl') or '?'}); "
+                f"fix it as a new revision or author a new workflow"
+            )
         return {
             "request": request,
             "terms": terms,
             "verdict": verdict,
+            "verdict_reason": verdict_reason,
             "best": best,
             "candidates": candidates[: max(1, limit)],
             "count": len(candidates),
@@ -371,6 +405,7 @@ class CatalogService:
             detail["note"] = rev.note
             detail["summary"] = rev.summary
             detail["warnings"] = rev.warnings
+            detail["drift"] = self._drift_summary(rev)
         return detail
 
     # =====================================================================
@@ -385,6 +420,7 @@ class CatalogService:
         inputs: dict | None = None,
         allow_unpublished: bool = False,
         task_list: str | None = None,
+        allow_stale: bool = False,
     ) -> dict:
         """Submit a bootstrap ``fw:execute`` task pinned to a revision.
 
@@ -423,6 +459,24 @@ class CatalogService:
         entry = self._catalog.get_entry(slug)
         if entry and entry.kind == KIND_LIBRARY:
             raise CatalogError(f"{slug} is a library, not a runnable workflow")
+
+        # Drift gate: recompile the frozen body with TODAY's compiler and refuse
+        # it if a declaration its entry reaches no longer compiles. Computed
+        # here rather than read from a stored check, because a run must not
+        # trust a verdict older than the compiler. allow_stale is the attended
+        # override, like allow_unpublished.
+        if not allow_stale:
+            verdict = self.check_compile(rev)
+            if verdict.state == "fail":
+                f = verdict.findings[0]
+                where = f.decl or f"{f.source} line {f.line}"
+                more = f" (+{len(verdict.findings) - 1} more)" if len(verdict.findings) > 1 else ""
+                raise CatalogRunBlocked(
+                    f"{slug} v{rev.version} no longer compiles with today's compiler: "
+                    f"{f.rule_id} in {where}{more} — {f.message.splitlines()[0]} "
+                    f"(see {f.docs_uri or 'the rule docs'}). Save a fixed revision, or "
+                    f"pass allow_stale=True for an attended run."
+                )
 
         # Handler preflight: every event facet the workflow calls must have a
         # loadable handler advertised by the fleet, else the run dead-letters
@@ -979,6 +1033,28 @@ class CatalogService:
             if q in f.lower():
                 score += 1
         return score
+
+    def _drift_summary(self, rev: CatalogRevision) -> dict:
+        """The recorded drift verdict for ``rev`` as a summary block.
+
+        ``state`` is ``current``, ``stale`` or ``unknown``. A revision never
+        checked is ``unknown``, not current: nothing has vouched for it under
+        today's compiler. ``fw ffl catalog check`` records verdicts.
+        """
+        get_check = getattr(self._catalog, "get_check", None)
+        rec = get_check(rev.revision_id) if get_check is not None else None
+        if rec is None:
+            return {"state": "unknown", "checked_at": None, "findings": []}
+        compiled = rec.compile.get("state")
+        state = "stale" if rec.stale else ("current" if compiled == "ok" else "unknown")
+        return {
+            "state": state,
+            "checked_at": rec.checked_at,
+            "stale_since": rec.stale_since,
+            "acknowledged": rec.acknowledged,
+            "findings": list(rec.compile.get("findings", []))[:3],
+            "findings_total": len(rec.compile.get("findings", [])),
+        }
 
     @staticmethod
     def _summary(entry: CatalogEntry, rev: CatalogRevision | None) -> dict:
