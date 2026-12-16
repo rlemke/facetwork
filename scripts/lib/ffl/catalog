@@ -10,6 +10,7 @@
 #   fw ffl catalog import examples/dir/ --tags imported
 #   fw ffl catalog import-package osm-geocoder --tags osm
 #   fw ffl catalog check [SLUG ...] [--json] [--no-record]   # drift vs today's compiler
+#   fw ffl catalog check --check     # selfcheck leg: 0 ok / 1 stale published / 2 can't tell
 #   fw ffl catalog retire SLUG [--version N] --note TEXT [--undo]   # withdraw from reuse
 #   fw ffl catalog ack SLUG [--version N] --note TEXT [--undo]      # stale, known, fix pending
 #

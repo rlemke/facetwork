@@ -1,9 +1,9 @@
 # Catalog drift re-validation (design)
 
-**Status:** steps 1–4 of §9 built 2026-12-15 (attributed compile verdict,
+**Status:** steps 1–5 of §9 built 2026-12-15/16 (attributed compile verdict,
 `claude_workflow_checks` + `fw ffl catalog check`, the `run` gate with
-`allow_stale` and the `match` demotion, `retired` + `retire` / `ack`). Not yet: the
-backlog triage, the selfcheck leg, `serve`, signatures. This is item 8 of the ranked list in
+`allow_stale` and the `match` demotion, `retired` + `retire` / `ack`, the backlog
+triage, `check --check` as a `fw svc selfcheck` leg). Not yet: `serve`, signatures. This is item 8 of the ranked list in
 [agentic-landscape-2026.md](agentic-landscape-2026.md) §5. The semantic-match half
 of that item is a separate piece of work and is not covered here.
 
@@ -268,6 +268,19 @@ consequences: record `git_sha` in every check, and have `--check` report
 instead of reaching a verdict with the wrong compiler. The signature dimension
 has the same problem with domain packages; run it inside a runner container for
 baked truth, as `ffl-audit --root /opt` does.
+
+As built, the comparison is narrower than the full sha. Each `facetwork-runner`
+image tag in `fleet_config.roles` starts with the commit it was built from;
+`--check` runs `git diff <that commit> -- <compiler paths>` against the working
+tree (`drift.COMPILER_PATHS`: grammar, parser, transformer, validator, emitter,
+the built-in `ffl/` sources and what they import). Any difference, an image
+commit missing from the clone, or no git at all gives exit 2. Comparing the
+whole sha would mute the alarm after every unrelated commit until the next
+rollout; comparing only the compiler mutes it only when the compiler really
+differs. Measured on the first run (2026-12-16): the fleet image 586ca01c
+differed from main only by the typing fix in `emitter.py` / `validator.py`
+(08fd9cd9), so the leg reports UNKNOWN until the next rollout, as intended.
+A Mongo failure gives 2 too, never 1.
 
 ## 8. First run: the backlog
 

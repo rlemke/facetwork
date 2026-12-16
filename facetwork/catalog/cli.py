@@ -182,6 +182,12 @@ def _build_parser() -> argparse.ArgumentParser:
     pc.add_argument(
         "--no-record", action="store_true", help="Report only; do not write check records"
     )
+    pc.add_argument(
+        "--check",
+        action="store_true",
+        help="Standing alarm for fw svc selfcheck: exit 0 nothing unattended is stale, "
+        "1 a published revision is stale and not acknowledged, 2 could not tell",
+    )
     for name, helptext in (
         (
             "retire",
@@ -252,6 +258,68 @@ def _fmt_ms(ms: int | None) -> str:
     import datetime
 
     return datetime.datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d %H:%M")
+
+
+def _fleet_config(svc: Any) -> dict | None:
+    db = getattr(svc._catalog, "_db", None)
+    if db is None:
+        return None
+    return db["fleet_config"].find_one({"_id": "default"})
+
+
+def _cmd_check_alarm(svc: Any, args: argparse.Namespace) -> int:
+    """``check --check``: the selfcheck leg. Exit 0/1/2 (§7 of
+    docs/architecture/catalog-drift-revalidation.md).
+
+    Refuses a verdict (2) when this checkout's compiler is not the fleet
+    image's: judging the catalog with a different compiler than the runners
+    use would alarm on, or excuse, things the fleet does not see. Records the
+    verdicts otherwise, so ``stale_since`` dates the first check that saw it.
+    """
+    from facetwork.catalog.drift import compiler_matches_fleet, fleet_image_shas
+
+    try:
+        shas = fleet_image_shas(_fleet_config(svc))
+    except Exception as e:  # Mongo unreachable mid-run, etc.
+        print(f"UNKNOWN: cannot read fleet_config: {e}")
+        return 2
+    same, why = compiler_matches_fleet(shas)
+    if not same:
+        print(f"UNKNOWN: not judging with a compiler other than the fleet's: {why}")
+        return 2
+    try:
+        records = svc.check_revisions(None, record=not args.no_record)
+    except Exception as e:
+        print(f"UNKNOWN: the check itself failed: {type(e).__name__}: {e}")
+        return 2
+
+    alarm = [r for r in records if r.status == "published" and r.stale and not r.acknowledged]
+    acked = [r for r in records if r.status == "published" and r.stale and r.acknowledged]
+    unknown = [
+        r for r in records if r.status == "published" and r.compile.get("state") == "unknown"
+    ]
+    for r in alarm:
+        findings = r.compile.get("findings", [])
+        first = findings[0] if findings else {}
+        where = first.get("decl") or f"{first.get('source', '?')} line {first.get('line')}"
+        new = "NEW " if r.stale_since == r.checked_at else ""
+        print(
+            f"{new}STALE {r.slug} v{r.version} since {_fmt_ms(r.stale_since)}: "
+            f"{first.get('rule_id', '?')} in {where}"
+        )
+    if alarm:
+        print(
+            f"{len(alarm)} published revision(s) no longer compile with the fleet's compiler. "
+            "Fix as a new revision, re-import the package, or triage: "
+            "fw ffl catalog retire|ack SLUG --note TEXT"
+        )
+    published = sum(1 for r in records if r.status == "published")
+    print(
+        f"{published} published revision(s) checked against fleet image "
+        f"{', '.join(sorted(shas))}: {len(alarm)} stale, {len(acked)} acknowledged, "
+        f"{len(unknown)} unknown"
+    )
+    return 1 if alarm else 0
 
 
 def _cmd_check(svc: Any, args: argparse.Namespace) -> int:
@@ -486,7 +554,9 @@ def main(argv: list[str] | None = None) -> int:
         svc = _service(args.config)
     except Exception as e:
         print(f"Error connecting to MongoDB: {e}", file=sys.stderr)
-        return 1
+        # The standing alarm never alarms on being offline (exit 2 = could
+        # not tell); alarming on it would train people to ignore the alarm.
+        return 2 if getattr(args, "check", False) else 1
 
     if args.cmd == "list":
         return _cmd_list(svc, args)
@@ -495,6 +565,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_import_all(svc, args)
 
     if args.cmd == "check":
+        if args.check:
+            return _cmd_check_alarm(svc, args)
         return _cmd_check(svc, args)
 
     if args.cmd in ("retire", "ack"):

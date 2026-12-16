@@ -305,3 +305,87 @@ def next_record(
         stale_since=since,
         acknowledged=ack,
     )
+
+
+# ---------------------------------------------------------------------------
+# Is this checkout's compiler the fleet's compiler? (§7 of the design)
+# ---------------------------------------------------------------------------
+
+# The source that decides whether FFL compiles. A difference anywhere else
+# (handlers, dashboard, this module) does not change a verdict, so it must not
+# silence the alarm between rollouts.
+COMPILER_PATHS: tuple[str, ...] = (
+    "facetwork/grammar",
+    "facetwork/ffl",
+    "facetwork/parser.py",
+    "facetwork/transformer.py",
+    "facetwork/preprocess.py",
+    "facetwork/source.py",
+    "facetwork/ast.py",
+    "facetwork/ast_utils.py",
+    "facetwork/validator.py",
+    "facetwork/suggest.py",
+    "facetwork/emitter.py",
+    "facetwork/resolver.py",
+    "facetwork/colocate_audit.py",
+    "facetwork/environments.py",
+    "facetwork/builtin_ffl.py",
+)
+
+RUNNER_IMAGE_REPO = "facetwork-runner"
+
+
+def fleet_image_shas(fleet_config: dict | None) -> set[str]:
+    """The commits the fleet's runner images were built from: the part of each
+    ``…/facetwork-runner:<sha>-<suffix>`` tag before the first ``-``."""
+    out: set[str] = set()
+    for role in ((fleet_config or {}).get("roles") or {}).values():
+        image = (role or {}).get("image") or ""
+        repo, _, tag = image.rpartition(":")
+        if repo.rsplit("/", 1)[-1] != RUNNER_IMAGE_REPO or not tag:
+            continue
+        sha = tag.split("-", 1)[0]
+        if sha:
+            out.add(sha)
+    return out
+
+
+def compiler_matches_fleet(image_shas: set[str], repo_root: Any = None) -> tuple[bool | None, str]:
+    """Whether this checkout's compiler source equals the one in every fleet
+    runner image. Returns (True, ""), (False, why) or (None, why) when it cannot
+    be told (no image recorded, no git, the image commit not in this clone).
+
+    Compares the WORKING TREE, so an uncommitted edit to the validator counts.
+    """
+    import subprocess
+    from pathlib import Path
+
+    if not image_shas:
+        return None, "no facetwork-runner image recorded in fleet_config"
+    if repo_root is None:
+        import facetwork
+
+        repo_root = Path(facetwork.__file__).resolve().parent.parent
+    root = str(repo_root)
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "-C", root, *args], capture_output=True, text=True, timeout=30, check=False
+        )
+
+    try:
+        for sha in sorted(image_shas):
+            if git("cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+                return None, f"fleet image commit {sha} is not in this clone (git fetch)"
+            diff = git("diff", "--name-only", sha, "--", *COMPILER_PATHS)
+            if diff.returncode != 0:
+                return None, f"git diff against {sha} failed: {diff.stderr.strip()[:200]}"
+            changed = [f for f in diff.stdout.splitlines() if f.strip()]
+            if changed:
+                return False, (
+                    f"this checkout's compiler differs from fleet image {sha} in "
+                    f"{', '.join(changed[:4])}{' …' if len(changed) > 4 else ''}"
+                )
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, f"git unavailable: {e}"
+    return True, ""

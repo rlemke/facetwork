@@ -615,3 +615,104 @@ def test_cli_retire_and_ack_round_trip(capsys):
     assert "RETIRED   drift.lib.Bad v1 (was draft)" in capsys.readouterr().out
     assert _cmd_triage(svc, ns("retire", undo=True)) == 0
     assert "UNRETIRED drift.lib.Bad v1 -> draft" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# The standing alarm: check --check (the fw svc selfcheck leg)
+# ---------------------------------------------------------------------------
+
+
+def _alarm(svc, monkeypatch, *, same=True, why=""):
+    import argparse
+
+    from facetwork.catalog import cli
+
+    monkeypatch.setattr(drift, "fleet_image_shas", lambda cfg: {"abc1234"})
+    monkeypatch.setattr(drift, "compiler_matches_fleet", lambda shas: (same, why))
+    return cli._cmd_check_alarm(svc, argparse.Namespace(no_record=False, check=True))
+
+
+def test_alarm_goes_red_on_a_stale_published_revision(monkeypatch, capsys):
+    svc = _svc()
+    _published_thin(svc, "Bad")
+    assert _alarm(svc, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "NEW STALE drift.lib.Bad v1" in out  # first check to see it says so
+    assert "REF_UNDEFINED_STEP in drift.lib.Bad" in out
+    # A second run still alarms but it is no longer news.
+    assert _alarm(svc, monkeypatch) == 1
+    assert "NEW " not in capsys.readouterr().out
+
+
+def test_alarm_is_green_when_nothing_unattended_is_stale(monkeypatch, capsys):
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Good", "Bad"])  # Bad is a draft
+    svc.publish("drift.lib.Good")
+    svc._catalog._checks.clear()
+    # The library itself is published and stale: retire it, as triage would.
+    svc.retire("drift.lib", note="x")
+    assert _alarm(svc, monkeypatch) == 0
+
+
+def test_acknowledged_and_retired_revisions_do_not_alarm(monkeypatch):
+    svc = _svc()
+    _published_thin(svc, "Bad")
+    svc.retire("drift.lib", note="x")
+    svc.check_revisions()
+    svc.acknowledge("drift.lib.Bad", note="fix pending")
+    assert _alarm(svc, monkeypatch) == 0
+    svc.acknowledge("drift.lib.Bad", undo=True)
+    assert _alarm(svc, monkeypatch) == 1
+    svc.retire("drift.lib.Bad", note="gone")
+    assert _alarm(svc, monkeypatch) == 0
+
+
+def test_alarm_refuses_a_verdict_from_a_different_compiler(monkeypatch, capsys):
+    svc = _svc()
+    _published_thin(svc, "Bad")
+    rc = _alarm(svc, monkeypatch, same=False, why="differs in facetwork/validator.py")
+    assert rc == 2
+    assert "differs in facetwork/validator.py" in capsys.readouterr().out
+    assert svc._catalog.list_checks() == []  # and records nothing
+    assert _alarm(svc, monkeypatch, same=None, why="not in this clone") == 2
+
+
+def test_alarm_cannot_tell_when_the_check_itself_fails(monkeypatch):
+    svc = _svc()
+
+    def boom(*a, **k):
+        raise RuntimeError("mongo went away")
+
+    monkeypatch.setattr(svc, "check_revisions", boom)
+    assert _alarm(svc, monkeypatch) == 2
+
+
+def test_fleet_image_shas_reads_only_runner_images():
+    cfg = {
+        "roles": {
+            "osm-geocoder": {"image": "reg:5050/facetwork-runner:586ca01c-dcc91476"},
+            "generalist": {"image": "reg:5050/facetwork-runner:586ca01c-dcc91476"},
+            "gh-router": {"image": "reg:5050/osm-gh-router:b00ac44-fw1aea84b"},
+            "ffl-runner": {"replicas": 1},
+        }
+    }
+    assert drift.fleet_image_shas(cfg) == {"586ca01c"}
+    assert drift.fleet_image_shas(None) == set()
+
+
+def test_compiler_comparison_against_git():
+    import subprocess
+
+    import pytest
+
+    def git(*a):
+        return subprocess.run(["git", *a], capture_output=True, text=True).stdout.strip()
+
+    assert drift.compiler_matches_fleet(set())[0] is None
+    assert drift.compiler_matches_fleet({"0000000"})[0] is None  # not in this clone
+    last = git("log", "-1", "--format=%H", "--", "facetwork/validator.py")
+    parent = git("rev-parse", "--verify", "-q", f"{last}^")
+    if not parent:
+        pytest.skip("shallow clone: no parent commit to compare against")
+    same, why = drift.compiler_matches_fleet({parent})
+    assert same is False and "facetwork/validator.py" in why
