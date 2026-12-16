@@ -174,11 +174,14 @@ degrades to an "unavailable" notice. The grouping is backed by
 
 ## What's not here yet
 
-- Retiring revisions and a standing alarm on catalog drift. The check itself
+- A standing alarm on catalog drift. The check itself
   ships: `fw ffl catalog check` recompiles every revision with today's compiler
   and records a verdict per revision; `run` refuses a revision whose entry
   workflow reaches a declaration that no longer compiles (`allow_stale` for an
-  attended run), and `fw_catalog_match` never says `reuse` for one. See
+  attended run), and `fw_catalog_match` never says `reuse` for one.
+  `fw ffl catalog retire` withdraws a revision from match, search and unattended
+  run (still readable, runnable attended), and `fw ffl catalog ack` marks a stale
+  one as known, fix pending. See
   [catalog-drift-revalidation.md](catalog-drift-revalidation.md).
 
 - Semantic/embedding search (current search is tags + keyword ranking).

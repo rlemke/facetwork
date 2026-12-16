@@ -675,7 +675,8 @@ def create_server(
                     "execution on the runner fleet; view it in the dashboard). "
                     "Re-running with different inputs re-uses the IDENTICAL pinned "
                     "revision. Default path requires a PUBLISHED revision; pass "
-                    "allow_unpublished=true for an attended test of a draft. "
+                    "allow_unpublished=true for an attended test of a draft or of a "
+                    "retired revision (pin its version). "
                     "A revision that no longer compiles with today's compiler is "
                     "refused (blocked, with the rule and declaration); "
                     "allow_stale=true runs it anyway, attended. "
@@ -693,7 +694,7 @@ def create_server(
                         "inputs": {"type": "object", "description": "Workflow parameter values"},
                         "allow_unpublished": {
                             "type": "boolean",
-                            "description": "Attended run of a draft",
+                            "description": "Attended run of a draft or a retired revision",
                         },
                         "allow_stale": {
                             "type": "boolean",

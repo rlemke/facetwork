@@ -32,6 +32,7 @@ from .entities import (
     KIND_WORKFLOW,
     STATUS_DRAFT,
     STATUS_PUBLISHED,
+    STATUS_RETIRED,
     CatalogEntry,
     CatalogRevision,
     DependencyPin,
@@ -224,6 +225,11 @@ class CatalogService:
         """Mark a revision published so it may run unattended. Refuses an
         invalid revision."""
         rev = self._require_revision(slug, version)
+        if rev.status == STATUS_RETIRED:
+            raise CatalogError(
+                f"{slug} v{rev.version} is retired ({(rev.retired or {}).get('note', '')}); "
+                f"un-retire it first (fw ffl catalog retire {slug} --version {rev.version} --undo)"
+            )
         if not rev.is_valid:
             raise CatalogError(
                 f"{slug} v{rev.version} failed validation and cannot be published: "
@@ -237,6 +243,151 @@ class CatalogService:
             entry.updated_at = _now_ms()
             self._catalog.save_entry(entry)
         return rev
+
+    # =====================================================================
+    # retire / acknowledge — triage of drift, by a person
+    # =====================================================================
+
+    def retire(
+        self,
+        slug: str,
+        version: int | None = None,
+        *,
+        note: str,
+        by: str = "",
+        now_ms: int | None = None,
+    ) -> list[CatalogRevision]:
+        """Withdraw revisions from reuse: excluded from match, search and
+        unattended run, still readable and runnable attended. Without
+        ``version``, every revision of ``slug`` not already retired.
+
+        Only ``status`` and the ``retired`` record change; the FFL, flow and
+        hash stay frozen, so old runs keep resolving and :meth:`unretire`
+        restores exactly what was there. A note is required: a retirement
+        nobody can explain later is indistinguishable from an accident.
+        """
+        if not note or not note.strip():
+            raise CatalogError("retire needs a note saying why (e.g. 'superseded by v3')")
+        targets = self._triage_targets(slug, version, want_retired=False)
+        now = now_ms if now_ms is not None else _now_ms()
+        for rev in targets:
+            rev.retired = {"by": by, "at": now, "note": note.strip(), "prior_status": rev.status}
+            rev.status = STATUS_RETIRED
+            self._catalog.save_revision(rev)
+            self._restamp_check_status(rev)
+        self._refresh_published_version(slug)
+        return targets
+
+    def unretire(self, slug: str, version: int | None = None) -> list[CatalogRevision]:
+        """Undo :meth:`retire`: restore each revision's status from before it
+        was retired (a retired draft comes back a draft, never published)."""
+        targets = self._triage_targets(slug, version, want_retired=True)
+        for rev in targets:
+            rev.status = (rev.retired or {}).get("prior_status") or STATUS_DRAFT
+            rev.retired = None
+            self._catalog.save_revision(rev)
+            self._restamp_check_status(rev)
+        self._refresh_published_version(slug)
+        return targets
+
+    def acknowledge(
+        self,
+        slug: str,
+        version: int | None = None,
+        *,
+        note: str = "",
+        by: str = "",
+        undo: bool = False,
+        now_ms: int | None = None,
+    ) -> list[Any]:
+        """Mark stale revisions as known, fix pending, so the standing check
+        stops alarming about them. They still read ``stale`` everywhere, still
+        match only as ``review`` and still refuse an unattended run; only the
+        alarm is quietened. The acknowledgement clears itself when the revision
+        compiles again, so a relapse is news. Without ``version``, every
+        stale, non-retired revision of ``slug``. ``undo`` removes it.
+        """
+        if not undo and (not note or not note.strip()):
+            raise CatalogError("ack needs a note (what is known, and what fixes it)")
+        revs = self._catalog.get_revisions_for_slug(slug)
+        if not revs:
+            raise CatalogError(f"no such workflow: {slug}")
+        if version is not None:
+            revs = [r for r in revs if r.version == version]
+            if not revs:
+                raise CatalogError(f"no such version: {slug} v{version}")
+        else:
+            revs = [r for r in revs if r.status != STATUS_RETIRED]
+        now = now_ms if now_ms is not None else _now_ms()
+        out: list[Any] = []
+        for rev in revs:
+            rec = self._catalog.get_check(rev.revision_id)
+            if rec is None or not rec.stale:
+                if version is not None:
+                    why = "has never been checked" if rec is None else "was not stale"
+                    raise CatalogError(
+                        f"{slug} v{rev.version} {why} at its last check; nothing to "
+                        f"acknowledge (run: fw ffl catalog check {slug})"
+                    )
+                continue
+            if undo and rec.acknowledged is None:
+                continue
+            rec.acknowledged = None if undo else {"by": by, "at": now, "note": note.strip()}
+            self._catalog.save_check(rec)
+            out.append(rec)
+        if not out:
+            what = "acknowledged" if undo else "stale"
+            raise CatalogError(
+                f"{slug}: no {what} revision found at the last check "
+                f"(run: fw ffl catalog check {slug})"
+            )
+        return out
+
+    def _triage_targets(
+        self, slug: str, version: int | None, *, want_retired: bool
+    ) -> list[CatalogRevision]:
+        revs = self._catalog.get_revisions_for_slug(slug)
+        if not revs:
+            raise CatalogError(f"no such workflow: {slug}")
+        if version is not None:
+            revs = [r for r in revs if r.version == version]
+            if not revs:
+                raise CatalogError(f"no such version: {slug} v{version}")
+            if (revs[0].status == STATUS_RETIRED) != want_retired:
+                state = "already retired" if not want_retired else "not retired"
+                raise CatalogError(f"{slug} v{version} is {state}")
+            return revs
+        out = [r for r in revs if (r.status == STATUS_RETIRED) == want_retired]
+        if not out:
+            raise CatalogError(
+                f"{slug}: every revision is already retired"
+                if not want_retired
+                else f"{slug}: no revision is retired"
+            )
+        return out
+
+    def _restamp_check_status(self, rev: CatalogRevision) -> None:
+        """Keep the check record's copy of the review status in step, so a
+        report read before the next check does not count a retired revision
+        as a published one."""
+        get_check = getattr(self._catalog, "get_check", None)
+        rec = get_check(rev.revision_id) if get_check is not None else None
+        if rec is not None and rec.status != rev.status:
+            rec.status = rev.status
+            self._catalog.save_check(rec)
+
+    def _refresh_published_version(self, slug: str) -> None:
+        entry = self._catalog.get_entry(slug)
+        if entry is None:
+            return
+        pub = [
+            r.version
+            for r in self._catalog.get_revisions_for_slug(slug)
+            if r.status == STATUS_PUBLISHED
+        ]
+        entry.published_version = max(pub) if pub else None
+        entry.updated_at = _now_ms()
+        self._catalog.save_entry(entry)
 
     # =====================================================================
     # search / get
@@ -354,7 +505,7 @@ class CatalogService:
         resolved: list[tuple] = []
         members: dict[str, int] = {}
         for e in entries:
-            rev = self._resolve_revision(e.slug, None, prefer_published=False)
+            rev = self._resolve_revision(e.slug, None, prefer_published=False, include_retired=True)
             deps = [p.slug for p in rev.depends_on] if rev else []
             for d in deps:
                 members[d] = members.get(d, 0) + 1
@@ -374,7 +525,7 @@ class CatalogService:
         entry = self._catalog.get_entry(slug)
         if entry is None:
             return None
-        rev = self._resolve_revision(slug, version, prefer_published=False)
+        rev = self._resolve_revision(slug, version, prefer_published=False, include_retired=True)
         detail = self._summary(entry, rev) if rev else {"slug": slug}
         if rev is not None:
             detail["ffl_source"] = rev.ffl_source
@@ -438,7 +589,8 @@ class CatalogService:
             if rev is None:
                 raise CatalogError(f"no such version: {slug} v{version}")
         elif allow_unpublished:
-            rev = revs[-1]
+            live = [r for r in revs if r.status != STATUS_RETIRED]
+            rev = (live or revs)[-1]
         else:
             published = [r for r in revs if r.status == STATUS_PUBLISHED]
             if not published:
@@ -448,7 +600,14 @@ class CatalogService:
                     f"for an attended test run."
                 )
             rev = published[-1]
-        # Per-version gate: a pinned draft still requires the opt-in.
+        # Per-version gate: a pinned draft or retired revision still requires
+        # the opt-in.
+        if rev.status == STATUS_RETIRED and not allow_unpublished:
+            raise CatalogRunBlocked(
+                f"{slug} v{rev.version} is retired "
+                f"({(rev.retired or {}).get('note', 'no note')}); pass "
+                f"allow_unpublished=True for an attended run."
+            )
         if rev.status != STATUS_PUBLISHED and not allow_unpublished:
             raise CatalogRunBlocked(
                 f"{slug} v{rev.version} is a {rev.status} revision; publish it "
@@ -953,8 +1112,17 @@ class CatalogService:
             return None
 
     def _resolve_revision(
-        self, slug: str, version: int | None, *, prefer_published: bool
+        self,
+        slug: str,
+        version: int | None,
+        *,
+        prefer_published: bool,
+        include_retired: bool = False,
     ) -> CatalogRevision | None:
+        """The revision an unpinned reference means. Retired revisions are
+        never chosen while a live one exists; with ``include_retired`` (listing
+        and detail views) an all-retired entry still resolves, so it stays
+        visible instead of vanishing."""
         if version is not None:
             return self._catalog.get_revision_by_version(slug, version)
         revs = self._catalog.get_revisions_for_slug(slug)
@@ -965,7 +1133,10 @@ class CatalogService:
             if pub:
                 return pub[-1]
             return None  # gate: nothing published
-        return revs[-1]
+        live = [r for r in revs if r.status != STATUS_RETIRED]
+        if live:
+            return live[-1]
+        return revs[-1] if include_retired else None
 
     def _require_revision(self, slug: str, version: int | None) -> CatalogRevision:
         rev = self._catalog.get_revision_by_version(slug, version) if version is not None else None
@@ -1072,6 +1243,7 @@ class CatalogService:
                 {
                     "version": rev.version,
                     "status": rev.status,
+                    "retired": rev.retired,
                     "is_valid": rev.is_valid,
                     "entry_workflow": rev.entry_workflow,
                     "param_schema": rev.param_schema,

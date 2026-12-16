@@ -21,6 +21,9 @@ from dataclasses import dataclass, field
 # Revision lifecycle / review gate.
 STATUS_DRAFT = "draft"
 STATUS_PUBLISHED = "published"
+# Withdrawn from reuse by a person: excluded from match, search and unattended
+# run; still readable and runnable attended. Its flow is untouched.
+STATUS_RETIRED = "retired"
 
 # Catalog entry kind.
 KIND_WORKFLOW = "workflow"
@@ -47,8 +50,9 @@ class CatalogRevision:
     """An immutable, content-hashed snapshot of one workflow version.
 
     Stored in the ``claude_workflow_revisions`` collection. Never mutated after
-    creation except for the ``status`` field flipping ``draft`` -> ``published``
-    (the review gate) — the FFL, compiled flow, and hash are frozen.
+    creation except for the ``status`` field (``draft`` -> ``published``, the
+    review gate; or -> ``retired`` and back, with ``retired`` recording who, when,
+    why and the status to restore) — the FFL, compiled flow, and hash are frozen.
     """
 
     revision_id: str
@@ -75,6 +79,8 @@ class CatalogRevision:
     # (Claude) so the catalog/UI can explain the workflow, not just show its FFL.
     summary: str = ""
     created_at: int = 0
+    # {by, at, note, prior_status} while status == "retired", else None.
+    retired: dict | None = None
 
 
 @dataclass

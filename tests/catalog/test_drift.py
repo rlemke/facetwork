@@ -428,3 +428,190 @@ def test_save_records_a_first_verdict():
     r = svc.save("drift.own", ffl_source=LIB, entry_workflow="Good")
     rec = svc._catalog.get_check(r.revision_id)
     assert rec is not None and rec.compile["state"] == STATE_OK
+
+
+# ---------------------------------------------------------------------------
+# Triage: retire (withdraw from reuse) and ack (known, fix pending)
+# ---------------------------------------------------------------------------
+
+
+def _titled(svc, slug, title="geocode addresses into points"):
+    entry = svc._catalog.get_entry(slug)
+    entry.title = title
+    svc._catalog.save_entry(entry)
+
+
+def test_retire_withdraws_from_match_search_and_unattended_run():
+    import pytest
+
+    from facetwork.catalog import CatalogRunBlocked
+
+    svc = _svc()
+    _published_thin(svc, "Bad")
+    _titled(svc, "drift.lib.Bad")
+    before = svc._catalog.get_revision_by_version("drift.lib.Bad", 1)
+    assert svc.match("geocode addresses into points")["best"]["slug"] == "drift.lib.Bad"
+
+    [rev] = svc.retire("drift.lib.Bad", note="teaching example, not run", by="t")
+    assert rev.status == "retired"
+    assert rev.retired["prior_status"] == "published" and rev.retired["by"] == "t"
+
+    assert svc.match("geocode addresses into points")["best"] is None
+    assert all(s["slug"] != "drift.lib.Bad" for s in svc.search("geocode"))
+    assert svc._catalog.get_entry("drift.lib.Bad").published_version is None
+    with pytest.raises(CatalogRunBlocked, match="no published revision"):
+        svc.run("drift.lib.Bad")
+    with pytest.raises(CatalogRunBlocked, match="is retired \\(teaching example"):
+        svc.run("drift.lib.Bad", version=1)
+
+    # The frozen body is untouched: only status and the retirement record moved.
+    after = svc._catalog.get_revision_by_version("drift.lib.Bad", 1)
+    for f in ("ffl_source", "content_hash", "flow_id", "workflow_id", "depends_on"):
+        assert getattr(after, f) == getattr(before, f), f
+
+
+def test_a_retired_revision_stays_runnable_attended():
+    svc = _svc()
+    _published_thin(svc, "Good")
+    svc.retire("drift.lib.Good", note="superseded")
+    assert svc.run("drift.lib.Good", version=1, allow_unpublished=True)["runner_id"]
+
+
+def test_a_retired_entry_stays_visible_in_list_and_get():
+    svc = _svc()
+    _published_thin(svc, "Good")
+    svc.retire("drift.lib.Good", note="superseded")
+    got = svc.get("drift.lib.Good")
+    assert got["status"] == "retired" and got["retired"]["note"] == "superseded"
+    row = next(s for s in svc.list_all() if s["slug"] == "drift.lib.Good")
+    assert row["status"] == "retired"
+
+
+def _v2() -> str:
+    """A second, different body for the same entry."""
+    return _as_saved(LIB).replace(
+        "event facet Fetch", "event facet Other(x: String)\n    event facet Fetch"
+    )
+
+
+def test_retire_prefers_a_live_revision_over_a_newer_retired_one():
+    svc = _svc()
+    svc.save("drift.own", ffl_source=_as_saved(LIB), entry_workflow="Good")
+    svc.publish("drift.own")
+    svc.save("drift.own", ffl_source=_v2(), entry_workflow="Good")
+    svc.retire("drift.own", version=2, note="bad idea")
+    assert svc.get("drift.own")["version"] == 1
+    assert svc._catalog.get_entry("drift.own").published_version == 1
+
+
+def test_unretire_restores_exactly_the_prior_status():
+    import pytest
+
+    from facetwork.catalog import CatalogError
+
+    svc = _svc()
+    svc.save("drift.own", ffl_source=_as_saved(LIB), entry_workflow="Good")
+    svc.publish("drift.own")
+    svc.save("drift.own", ffl_source=_v2(), entry_workflow="Good")
+    svc.retire("drift.own", note="cleanup")  # both versions
+    assert svc._catalog.get_entry("drift.own").published_version is None
+    with pytest.raises(CatalogError, match="is retired"):
+        svc.publish("drift.own", 1)
+
+    svc.unretire("drift.own")
+    v1 = svc._catalog.get_revision_by_version("drift.own", 1)
+    v2 = svc._catalog.get_revision_by_version("drift.own", 2)
+    assert (v1.status, v2.status) == ("published", "draft")  # a draft never comes back published
+    assert v1.retired is None and v2.retired is None
+    assert svc._catalog.get_entry("drift.own").published_version == 1
+
+
+def test_retire_refuses_without_a_note_and_twice():
+    import pytest
+
+    from facetwork.catalog import CatalogError
+
+    svc = _svc()
+    _published_thin(svc, "Good")
+    with pytest.raises(CatalogError, match="needs a note"):
+        svc.retire("drift.lib.Good", note="  ")
+    svc.retire("drift.lib.Good", note="x")
+    with pytest.raises(CatalogError, match="already retired"):
+        svc.retire("drift.lib.Good", note="x")
+    with pytest.raises(CatalogError, match="already retired"):
+        svc.retire("drift.lib.Good", version=1, note="x")
+
+
+def test_ack_marks_only_stale_revisions_and_undo_clears_it():
+    import pytest
+
+    from facetwork.catalog import CatalogError
+
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Good", "Bad"])
+    with pytest.raises(CatalogError, match="never been checked"):
+        svc.acknowledge("drift.lib.Bad", 1, note="known")
+    svc.check_revisions()
+    with pytest.raises(CatalogError, match="was not stale"):
+        svc.acknowledge("drift.lib.Good", 1, note="known")
+    with pytest.raises(CatalogError, match="needs a note"):
+        svc.acknowledge("drift.lib.Bad", note="")
+
+    [rec] = svc.acknowledge("drift.lib.Bad", note="fix after re-import", by="t", now_ms=5)
+    assert rec.acknowledged == {"by": "t", "at": 5, "note": "fix after re-import"}
+    stored = svc._catalog.get_check(rec.revision_id)
+    assert stored.acknowledged["note"] == "fix after re-import"
+    # Still stale everywhere: ack quietens the alarm, nothing else.
+    assert svc.get("drift.lib.Bad")["drift"]["state"] == "stale"
+
+    svc.acknowledge("drift.lib.Bad", undo=True)
+    assert svc._catalog.get_check(rec.revision_id).acknowledged is None
+
+
+def test_retire_restamps_the_check_record_status():
+    svc = _svc()
+    _published_thin(svc, "Bad")
+    svc.check_revisions()
+    rev = svc._catalog.get_revision_by_version("drift.lib.Bad", 1)
+    assert svc._catalog.get_check(rev.revision_id).status == "published"
+    svc.retire("drift.lib.Bad", note="x")
+    assert svc._catalog.get_check(rev.revision_id).status == "retired"
+
+
+def test_cli_check_does_not_report_a_retired_stale_revision(capsys):
+    import argparse
+
+    from facetwork.catalog.cli import _cmd_check
+
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Good", "Bad"])
+    svc.retire("drift.lib.Bad", note="x")
+    _cmd_check(svc, argparse.Namespace(slug=[], json=False, no_record=False))
+    out = capsys.readouterr().out
+    assert "STALE    drift.lib.Bad v1" not in out
+    assert "STALE    drift.lib v1" in out  # the library itself is still reported
+    assert "retired    0 current, 1 stale, 0 unknown" in out
+
+
+def test_cli_retire_and_ack_round_trip(capsys):
+    import argparse
+
+    from facetwork.catalog.cli import _cmd_triage
+
+    svc = _svc()
+    _lib_and_thin(svc, "drift.lib", LIB, ["Good", "Bad"])
+    svc.check_revisions()
+
+    def ns(cmd, **kw):
+        base = {"cmd": cmd, "slug": "drift.lib.Bad", "version": None, "note": "", "undo": False}
+        base.update(kw)
+        return argparse.Namespace(**base)
+
+    assert _cmd_triage(svc, ns("ack", note="known")) == 0
+    assert "ACKED    drift.lib.Bad v1" in capsys.readouterr().out
+    assert _cmd_triage(svc, ns("retire")) == 2  # no note: refused, nothing changed
+    assert "needs a note" in capsys.readouterr().err
+    assert _cmd_triage(svc, ns("retire", note="gone")) == 0
+    assert "RETIRED   drift.lib.Bad v1 (was draft)" in capsys.readouterr().out
+    assert _cmd_triage(svc, ns("retire", undo=True)) == 0
+    assert "UNRETIRED drift.lib.Bad v1 -> draft" in capsys.readouterr().out

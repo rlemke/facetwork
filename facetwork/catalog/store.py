@@ -84,6 +84,7 @@ def _doc_to_revision(doc: dict) -> CatalogRevision:
         note=doc.get("note", ""),
         summary=doc.get("summary", ""),
         created_at=doc.get("created_at", 0),
+        retired=doc.get("retired"),
     )
 
 

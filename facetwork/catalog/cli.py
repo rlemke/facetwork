@@ -182,7 +182,68 @@ def _build_parser() -> argparse.ArgumentParser:
     pc.add_argument(
         "--no-record", action="store_true", help="Report only; do not write check records"
     )
+    for name, helptext in (
+        (
+            "retire",
+            "Withdraw revisions from reuse (match, search, unattended run); "
+            "they stay readable and runnable attended",
+        ),
+        (
+            "ack",
+            "Acknowledge stale revisions (known, fix pending) so the standing check "
+            "stops alarming; they still read stale and still refuse unattended runs",
+        ),
+    ):
+        pt = sub.add_parser(name, help=helptext)
+        pt.add_argument("slug")
+        pt.add_argument(
+            "--version", type=int, default=None, help="One revision (default: every one)"
+        )
+        pt.add_argument("--note", default="", help="Why (required unless --undo)")
+        pt.add_argument("--undo", action="store_true", help="Reverse it")
     return p
+
+
+def _whoami() -> str:
+    """Who is triaging: git user.email (as fw ffl approve records), else the
+    login name. Stored in this deployment's own Mongo only."""
+    import getpass
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["git", "config", "user.email"], capture_output=True, text=True, timeout=5
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    return out or getpass.getuser()
+
+
+def _cmd_triage(svc: Any, args: argparse.Namespace) -> int:
+    """``retire`` and ``ack``. Exit 2 on a refused request (nothing changed)."""
+    from facetwork.catalog import CatalogError
+
+    try:
+        if args.cmd == "retire":
+            if args.undo:
+                revs = svc.unretire(args.slug, args.version)
+                for r in revs:
+                    print(f"UNRETIRED {r.slug} v{r.version} -> {r.status}")
+            else:
+                revs = svc.retire(args.slug, args.version, note=args.note, by=_whoami())
+                for r in revs:
+                    print(f"RETIRED   {r.slug} v{r.version} (was {r.retired['prior_status']})")
+        else:
+            recs = svc.acknowledge(
+                args.slug, args.version, note=args.note, by=_whoami(), undo=args.undo
+            )
+            verb = "UNACKED " if args.undo else "ACKED   "
+            for r in recs:
+                print(f"{verb} {r.slug} v{r.version} (stale since {_fmt_ms(r.stale_since)})")
+    except CatalogError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def _fmt_ms(ms: int | None) -> str:
@@ -212,8 +273,8 @@ def _cmd_check(svc: Any, args: argparse.Namespace) -> int:
 
     for r in records:
         state = r.compile.get("state")
-        if state == "ok":
-            continue
+        if state == "ok" or r.status == "retired":
+            continue  # retired = a person already decided; not news
         findings = r.compile.get("findings", [])
         if state == "unknown":
             print(f"UNKNOWN  {r.slug} v{r.version} ({r.status}): {r.compile.get('reason', '')}")
@@ -239,14 +300,21 @@ def _cmd_check(svc: Any, args: argparse.Namespace) -> int:
         f"{checker.get('facetwork_version', '?')} @ {sha}"
         + ("" if not args.no_record else "  (not recorded)")
     )
-    for status in ("published", "draft"):
+    for status in ("published", "draft", "retired"):
+        if status == "retired" and not any(s == "retired" for s, _ in tally):
+            continue
         parts = [f"{tally[(status, k)]} {k}" for k in ("current", "stale", "unknown")]
         print(f"  {status:<10} " + ", ".join(parts))
     return 0
 
 
 def _fmt_row(s: dict) -> str:
-    state = "published" if s.get("published_version") else f"draft v{s.get('latest_version')}"
+    if s.get("published_version"):
+        state = "published"
+    elif s.get("status") == "retired":
+        state = "retired"
+    else:
+        state = f"draft v{s.get('latest_version')}"
     invalid = "" if s.get("is_valid", True) else " INVALID"
     title = f"  {s['title']}" if s.get("title") and s["title"] != s["slug"] else ""
     tags = f"  [{', '.join(s['tags'])}]" if s.get("tags") else ""
@@ -428,6 +496,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "check":
         return _cmd_check(svc, args)
+
+    if args.cmd in ("retire", "ack"):
+        return _cmd_triage(svc, args)
 
     if args.cmd == "backup":
         summary = backup.export_to_file(svc, args.outfile)

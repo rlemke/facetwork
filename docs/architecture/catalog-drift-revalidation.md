@@ -1,9 +1,9 @@
 # Catalog drift re-validation (design)
 
-**Status:** steps 1–3 of §9 built 2026-12-15 (attributed compile verdict,
+**Status:** steps 1–4 of §9 built 2026-12-15 (attributed compile verdict,
 `claude_workflow_checks` + `fw ffl catalog check`, the `run` gate with
-`allow_stale` and the `match` demotion). Not yet: `retired` / `ack`, the selfcheck
-leg, `serve`, signatures. This is item 8 of the ranked list in
+`allow_stale` and the `match` demotion, `retired` + `retire` / `ack`). Not yet: the
+backlog triage, the selfcheck leg, `serve`, signatures. This is item 8 of the ranked list in
 [agentic-landscape-2026.md](agentic-landscape-2026.md) §5. The semantic-match half
 of that item is a separate piece of work and is not covered here.
 
@@ -210,6 +210,25 @@ Without it, a stale revision someone has already decided not to fix has two
 outcomes: alarm forever, or be acknowledged into silence where it still matches
 as **review**. `acknowledged` (in the check record) remains for "known, fix
 pending".
+
+As built:
+
+- Only `status` and a `retired: {by, at, note, prior_status}` record change on
+  the revision. `retire --undo` restores `prior_status` exactly, so a retired
+  draft comes back a draft, never published. A retired revision cannot be
+  published until it is un-retired.
+- Without `--version`, `retire` acts on every revision of the slug not already
+  retired, and `ack` on every stale, non-retired one. A note is required for
+  both; `--undo` reverses either.
+- An unpinned reference never resolves to a retired revision while a live one
+  exists, so match, search and new dependency pins skip it. `list` and `get`
+  still show an entry whose revisions are all retired, marked `retired`.
+- An attended run of a retired revision uses the existing `allow_unpublished`
+  opt-in with `version` pinned; no new flag.
+- `entry.published_version` is recomputed on retire and un-retire.
+- `fw ffl catalog check` does not print a STALE line for a retired revision
+  (a person has already decided) and counts it on its own summary row.
+- `by` is `git config user.email`, else the login name, as `fw ffl approve` records.
 
 ## 7. Commands and the standing check
 
