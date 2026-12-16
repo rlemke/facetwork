@@ -277,8 +277,17 @@ all from relative scoping. Two ways to clear them, and the choice is a person's:
 - **Re-import.** Most of the catalog came from `import-package` /
   `fw ffl seed` in June. The domains have since migrated to relative scoping
   (`fwh_*` docs rollout, `ffl-audit`), so re-importing today's package FFL
-  creates new library and thin revisions that compile. They are new versions,
-  drafts until published. Old versions stay, and should then be retired.
+  creates a new library version that compiles. ⚠️ The thin entries are NOT new
+  versions: `import-package` rewrites each thin entry's v1 in place (same
+  `revision_id`) to pin the new library, so it bypasses revision immutability.
+  If the new library were invalid, those v1s would drop to draft, so test-import
+  into an in-memory catalog first. The old library versions stay, and should
+  then be retired.
+
+Done 2026-12-16. A catalog backup was taken first. Re-importing osm-geocoder
+created library v3 (140 thin entries, all current), and v1/v2 were retired. 22
+teaching-example slugs were retired whole, including 6 later revisions that
+still compiled. Result: published 173 current, 0 stale.
 - **Retire.** The teaching-example libraries (`debate`, `sitesel`, ...) that the
   fleet does not run are better retired than fixed.
 
