@@ -3,7 +3,8 @@
 **Status:** steps 1–5 of §9 built 2026-12-15/16 (attributed compile verdict,
 `claude_workflow_checks` + `fw ffl catalog check`, the `run` gate with
 `allow_stale` and the `match` demotion, `retired` + `retire` / `ack`, the backlog
-triage, `check --check` as a `fw svc selfcheck` leg). Not yet: `serve`, signatures. This is item 8 of the ranked list in
+triage, `check --check` as a `fw svc selfcheck` leg) and step 6, `serve`, on 2026-12-17
+(§5.1). Not yet: signatures (step 7). This is item 8 of the ranked list in
 [agentic-landscape-2026.md](agentic-landscape-2026.md) §5. The semantic-match half
 of that item is a separate piece of work and is not covered here.
 
@@ -194,6 +195,42 @@ A new collection, `claude_workflow_checks`, one document per revision:
 | **`CatalogService.match`** | Read the stored verdict (match scans the whole catalog, so it cannot compile each candidate). A stale candidate stays in the list with `stale: {since, findings}` and cannot produce **reuse**: the best it gets is **review**, with the reason. Rank current revisions above stale ones at equal score. A candidate with no check yet is `unknown`, not current. |
 | **`fw_catalog_get` / `fw_catalog_search`** (MCP) and the dashboard Catalog page | Show the verdict, `stale_since`, the findings with rule-doc links, and `serve` computed now. |
 | **`fw_catalog_save`** | No change: a save already compiles. Write a check record for the new revision so it starts `current`, not `unknown`. |
+
+### 5.1 As built: `serve`
+
+`CatalogService.serve_status(rev)` reads the handlers advertised by runners in
+state `running` that pinged within 180 s (`SERVE_LIVE_MS`), walks the entry
+workflow with the same `_reach` the handler preflight uses (one program index
+per flow, shared across the thin entries of a library), and returns
+`{state, missing, missing_total, prompt_only, not_judged, live_runners, reason}`.
+It is never stored.
+
+- **Shown by** `get`, `search` and `match` (workflows only; a library has no
+  entry). In `match`, a best candidate that is unservable cannot be `reuse`:
+  it drops to `review` with the reason, and at equal score an unservable
+  candidate ranks below a servable one and above a stale one.
+- **`fw ffl catalog check`** prints an `UNSERVABLE` line per published workflow
+  and a `serve` summary row; `--json` adds `serve` to each published record.
+  It never changes an exit code, and `--check` ignores it (§7).
+- **`unknown`** when no runner is live, servers cannot be listed, or the
+  revision has no compiled program. Never `fail` on an empty fleet.
+- **Not judged:** an event facet whose body is a `script {}` block is claimed by
+  environment, not handler name, so it is listed in `not_judged` rather than
+  `missing`. Facets in the handler-less built-in namespaces (`fw.human`, read
+  from `facetwork.handlers._HANDLERLESS_FFL`) are served by a person.
+- **`prompt_only`** names missing facets with a `prompt` block. Fleet runners do
+  not execute those; only the in-process `ClaudeAgentRunner` does.
+- `run` is unchanged: its registry preflight already refuses a facet with no
+  loadable registered handler.
+
+Measured on the first run (2026-12-17, 45 live runners): of 167 published
+workflows, **105 servable, 62 unservable here**. 32 of the 62 are `osm.*`
+workflows reaching facets that `fwh_osm` declares in FFL but registers no
+handler for (`osm.Routes.BicycleRoutes`, `ExtractRoutes`, `HikingTrails`,
+`osm.Parks.ExtractParks`, `osm.Population.Cities`, …; `route_handlers.py`
+registers only `FilterRoutesByType` and `RouteStatistics`). The rest are
+in-repo examples not baked into the image (etl, ml, risk, aws.lambda, sitesel)
+and prompt-block examples (debate, research, tools, siteselection).
 
 ## 6. Triage: `retired`
 

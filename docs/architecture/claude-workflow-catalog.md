@@ -181,7 +181,9 @@ degrades to an "unavailable" notice. The grouping is backed by
   attended run), and `fw_catalog_match` never says `reuse` for one.
   `fw ffl catalog retire` withdraws a revision from match, search and unattended
   run (still readable, runnable attended), and `fw ffl catalog ack` marks a stale
-  one as known, fix pending. See
+  one as known, fix pending. `get` / `search` / `match` also carry `serve`,
+  computed now from live runners: whether every event facet the entry reaches
+  has a runner advertising it. An unservable best match is never `reuse`. See
   [catalog-drift-revalidation.md](catalog-drift-revalidation.md).
 
 - Semantic/embedding search (current search is tags + keyword ranking).

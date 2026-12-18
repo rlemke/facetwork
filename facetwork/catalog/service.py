@@ -408,6 +408,8 @@ class CatalogService:
         q = query.lower().strip()
         want_tags = {t.lower() for t in (tags or [])}
         out: list[tuple[int, dict]] = []
+        live = self.live_handlers()
+        cache: dict = {}
         for entry in self._catalog.list_entries():
             if kind and entry.kind != kind:
                 continue
@@ -423,8 +425,10 @@ class CatalogService:
                 continue
             summary = self._summary(entry, rev)
             summary["drift"] = self._drift_summary(rev)
+            if entry.kind != KIND_LIBRARY:
+                summary["serve"] = self.serve_status(rev, live=live, cache=cache)
             out.append((score, summary))
-        out.sort(key=lambda x: (-x[0], x[1]["drift"]["state"] == "stale", x[1]["slug"]))
+        out.sort(key=lambda x: (-x[0], _rank_penalty(x[1]), x[1]["slug"]))
         return [s for _, s in out]
 
     def match(
@@ -451,6 +455,8 @@ class CatalogService:
         """
         terms = _tokenize_request(request)
         ranked: list[tuple[int, dict]] = []
+        live = self.live_handlers()
+        cache: dict = {}
         for entry in self._catalog.list_entries():
             if kind and entry.kind != kind:
                 continue
@@ -465,11 +471,15 @@ class CatalogService:
             summary["confidence"] = round(len(hit) / len(terms), 2) if terms else 0.0
             summary["matched_terms"] = sorted(hit)
             summary["drift"] = self._drift_summary(rev)
+            if entry.kind != KIND_LIBRARY:
+                summary["serve"] = self.serve_status(rev, live=live, cache=cache)
             ranked.append((score, summary))
 
         # A stale revision ranks below a current one at equal score: it would
         # not run as recorded, so it is the weaker answer to the same request.
-        ranked.sort(key=lambda x: (-x[0], x[1]["drift"]["state"] == "stale", x[1]["slug"]))
+        # An unservable one ranks below a servable one for the same reason: a
+        # run would sit pending with no runner to claim it.
+        ranked.sort(key=lambda x: (-x[0], _rank_penalty(x[1]), x[1]["slug"]))
         candidates = [s for _, s in ranked]
         best = candidates[0] if candidates else None
         best_conf = best["confidence"] if best else 0.0
@@ -484,6 +494,19 @@ class CatalogService:
                 f"best match {best['slug']} v{best.get('version')} no longer compiles "
                 f"({first.get('rule_id', '?')} in {first.get('decl') or '?'}); "
                 f"fix it as a new revision or author a new workflow"
+            )
+        elif (
+            verdict == "reuse"
+            and best is not None
+            and (best.get("serve") or {}).get("state") == "fail"
+        ):
+            # It compiles, but no live runner serves a facet it reaches: a run
+            # would wait pending, unclaimed, until one starts. Look first.
+            verdict = "review"
+            verdict_reason = (
+                f"best match {best['slug']} v{best.get('version')} is unservable here: "
+                f"{best['serve']['reason']}; start a runner that serves it, or "
+                f"author a workflow over facets the fleet runs"
             )
         return {
             "request": request,
@@ -557,6 +580,8 @@ class CatalogService:
             detail["summary"] = rev.summary
             detail["warnings"] = rev.warnings
             detail["drift"] = self._drift_summary(rev)
+            if entry.kind != KIND_LIBRARY:
+                detail["serve"] = self.serve_status(rev)
         return detail
 
     # =====================================================================
@@ -1227,6 +1252,120 @@ class CatalogService:
             "findings_total": len(rec.compile.get("findings", [])),
         }
 
+    def live_handlers(self) -> tuple[set[str], int] | None:
+        """The union of handlers advertised by live runners, and how many runners
+        that is. A runner is live when its state is running and it pinged within
+        ``SERVE_LIVE_MS``. ``None`` when the store cannot list servers or the
+        query fails: no answer, never an empty fleet.
+        """
+        get_by_state = getattr(self._flows, "get_servers_by_state", None)
+        try:
+            if get_by_state is not None:
+                servers = list(get_by_state("running"))
+            elif hasattr(self._flows, "get_all_servers"):
+                servers = [s for s in self._flows.get_all_servers() if str(s.state) == "running"]
+            else:
+                return None
+        except Exception:  # noqa: BLE001 - an unreachable store is "cannot tell"
+            return None
+        now = _now_ms()
+        live = [s for s in servers if now - int(s.ping_time or 0) <= SERVE_LIVE_MS]
+        served: set[str] = set()
+        for s in live:
+            served.update(str(h) for h in (s.handlers or []))
+        return served, len(live)
+
+    def serve_status(
+        self,
+        rev: CatalogRevision,
+        *,
+        live: tuple[set[str], int] | None | bool = True,
+        cache: dict | None = None,
+    ) -> dict:
+        """Can the fleet run every event facet this revision's entry reaches?
+
+        Computed now from live runners and never stored, because a stored
+        "unservable" is wrong as soon as a runner starts (design §4). ``state``
+        is ``ok``, ``fail`` (a reached event facet has no live runner) or
+        ``unknown`` (no live runners, servers cannot be listed, or the
+        revision's compiled program is unavailable). A failing revision is
+        *unservable here*: the fix is to start a runner, not to change it.
+
+        When judging many revisions, pass ``live`` from live_handlers() and a
+        shared ``cache`` dict, so the fleet is read and each program indexed once.
+        """
+        if live is True:
+            live = self.live_handlers()
+        out: dict = {
+            "state": "unknown",
+            "missing": [],
+            "missing_total": 0,
+            "prompt_only": [],
+            "not_judged": [],
+            "live_runners": None,
+            "reason": "",
+        }
+        if not live:
+            out["reason"] = "cannot list the fleet's runners"
+            return out
+        served, n_live = live
+        out["live_runners"] = n_live
+        if n_live == 0:
+            out["reason"] = "no live runners"
+            return out
+        cache = cache if cache is not None else {}
+        idx = cache.get(rev.flow_id)
+        if idx is None and rev.flow_id not in cache:
+            flow = self._flows.get_flow(rev.flow_id) if rev.flow_id else None
+            program = getattr(flow, "compiled_ast", None) if flow is not None else None
+            idx = _ProgramIndex.of(program) if program else None
+            cache[rev.flow_id] = idx
+        if idx is None or not rev.entry_workflow:
+            out["reason"] = "no compiled program for this revision"
+            return out
+        _, events = _reach({}, rev.entry_workflow, index=idx)
+        missing, skipped = [], []
+        for q in sorted(events):
+            if q in served or _handlerless(q):
+                continue
+            if idx.script_bodied(q):
+                skipped.append(q)
+                continue
+            missing.append(q)
+        out["missing"] = missing[:10]
+        out["missing_total"] = len(missing)
+        out["prompt_only"] = [q for q in missing if idx.prompt_bodied(q)][:10]
+        out["not_judged"] = skipped
+        out["state"] = "fail" if missing else "ok"
+        if missing:
+            more = f" (+{len(missing) - 1} more)" if len(missing) > 1 else ""
+            out["reason"] = f"no live runner serves {missing[0]}{more}"
+        return out
+
+    def serve_revisions(self, slugs: list[str] | None = None) -> list[dict]:
+        """``serve`` for the published, non-retired revision of each workflow
+        entry (libraries have no entry workflow). Reads the fleet once."""
+        live = self.live_handlers()
+        cache: dict = {}
+        wanted = set(slugs) if slugs else None
+        out = []
+        for entry in sorted(self._catalog.list_entries(), key=lambda e: e.slug):
+            if entry.kind == KIND_LIBRARY or (wanted is not None and entry.slug not in wanted):
+                continue
+            if not entry.published_version:
+                continue
+            rev = self._catalog.get_revision_by_version(entry.slug, entry.published_version)
+            if rev is None or rev.status != STATUS_PUBLISHED:
+                continue
+            out.append(
+                {
+                    "slug": entry.slug,
+                    "version": rev.version,
+                    "serve": self.serve_status(rev, live=live, cache=cache),
+                }
+            )
+        return out
+
     @staticmethod
     def _summary(entry: CatalogEntry, rev: CatalogRevision | None) -> dict:
         s = {
@@ -1338,6 +1477,16 @@ def _match_score(
     return score, hit
 
 
+def _rank_penalty(summary: dict) -> int:
+    """Tie-break at equal score: current and servable first, then unservable,
+    then stale (a stale body would not run as recorded even with a runner)."""
+    if summary["drift"]["state"] == "stale":
+        return 2
+    if (summary.get("serve") or {}).get("state") == "fail":
+        return 1
+    return 0
+
+
 def _match_verdict(best_confidence: float) -> str:
     """Map the best candidate's term coverage to a reuse recommendation."""
     if best_confidence >= 0.6:
@@ -1375,11 +1524,47 @@ def _returns_schema(wf_ast: dict) -> list[dict]:
 
 _DECL_KIND = {"EventFacetDecl": "event", "FacetDecl": "facet", "WorkflowDecl": "workflow"}
 
+#: A runner counts toward ``serve`` when it pinged within this window, the
+#: freshness rule `fw fleet status` and the catalog design (§3) use.
+SERVE_LIVE_MS = 180_000
 
-def _build_call_graph(node: dict, prefix: str, graph: dict, kind: dict) -> None:
+_HANDLERLESS_NS: tuple[str, ...] | None = None
+
+
+def _handlerless_namespaces() -> tuple[str, ...]:
+    """Namespaces of the built-in FFL that has NO handler on purpose
+    (``fw.human.Approve`` waits for a person, never a runner). Read from the
+    handler package's own declaration, so a new handler-less file is covered
+    without a second list here."""
+    global _HANDLERLESS_NS
+    if _HANDLERLESS_NS is None:
+        found: list[str] = []
+        try:
+            from facetwork.handlers import _HANDLERLESS_FFL, _ffl_path
+
+            for name in _HANDLERLESS_FFL:
+                try:
+                    with open(_ffl_path(name), encoding="utf-8") as fh:
+                        found += re.findall(r"^\s*namespace\s+([\w.]+)", fh.read(), re.M)
+                except OSError:
+                    continue
+        except Exception:  # noqa: BLE001 - fall back to the one known today
+            pass
+        _HANDLERLESS_NS = tuple(found) or ("fw.human",)
+    return _HANDLERLESS_NS
+
+
+def _handlerless(qname: str) -> bool:
+    return any(qname == ns or qname.startswith(ns + ".") for ns in _handlerless_namespaces())
+
+
+def _build_call_graph(
+    node: dict, prefix: str, graph: dict, kind: dict, decls: dict | None = None
+) -> None:
     """Populate ``graph`` (qualified facet/workflow name -> call targets in its
     body) and ``kind`` (qualified name -> 'event' | 'facet' | 'workflow') from a
-    compiled program dict. Handles nested and flat emitter shapes."""
+    compiled program dict. Handles nested and flat emitter shapes. When given,
+    ``decls`` maps each qualified name to its declaration dict."""
 
     def _name(d: dict) -> str | None:
         return d.get("name") or (d.get("sig") or {}).get("name")
@@ -1391,6 +1576,8 @@ def _build_call_graph(node: dict, prefix: str, graph: dict, kind: dict) -> None:
                 q = f"{prefix}{n}" if prefix else n
                 graph[q] = _collect_call_targets(d)
                 kind[q] = k
+                if decls is not None:
+                    decls[q] = d
     for decl in node.get("declarations", []):
         t = decl.get("type")
         if t in _DECL_KIND:
@@ -1399,13 +1586,58 @@ def _build_call_graph(node: dict, prefix: str, graph: dict, kind: dict) -> None:
                 q = f"{prefix}{n}" if prefix else n
                 graph[q] = _collect_call_targets(decl)
                 kind[q] = _DECL_KIND[t]
+                if decls is not None:
+                    decls[q] = decl
         elif t == "Namespace":
-            _build_call_graph(decl, f"{prefix}{decl['name']}.", graph, kind)
+            _build_call_graph(decl, f"{prefix}{decl['name']}.", graph, kind, decls)
     for ns in node.get("namespaces", []):
-        _build_call_graph(ns, f"{prefix}{ns['name']}.", graph, kind)
+        _build_call_graph(ns, f"{prefix}{ns['name']}.", graph, kind, decls)
 
 
-def _reach(program: dict, entry: str, *, conservative: bool = False) -> tuple[set[str], set[str]]:
+@dataclass
+class _ProgramIndex:
+    """One compiled program's call graph, built once and shared by every entry
+    workflow read from it (a package library serves ~140 thin entries)."""
+
+    graph: dict[str, list[str]]
+    kind: dict[str, str]
+    decls: dict[str, dict]
+
+    @classmethod
+    def of(cls, program: dict) -> _ProgramIndex:
+        graph: dict[str, list[str]] = {}
+        kind: dict[str, str] = {}
+        decls: dict[str, dict] = {}
+        _build_call_graph(program, "", graph, kind, decls)
+        return cls(graph, kind, decls)
+
+    def script_bodied(self, qname: str) -> bool:
+        """An event facet whose body is a ``script {}`` block. Its task is
+        claimed by ENVIRONMENT, not by a handler name (see
+        persistence.claim_script_task), so the serve dimension cannot judge it."""
+        return _contains_block(self.decls.get(qname), "ScriptBlock")
+
+    def prompt_bodied(self, qname: str) -> bool:
+        return _contains_block(self.decls.get(qname), "PromptBlock")
+
+
+def _contains_block(node: Any, block_type: str) -> bool:
+    if isinstance(node, dict):
+        if node.get("type") == block_type:
+            return True
+        return any(_contains_block(v, block_type) for v in node.values())
+    if isinstance(node, list):
+        return any(_contains_block(v, block_type) for v in node)
+    return False
+
+
+def _reach(
+    program: dict,
+    entry: str,
+    *,
+    conservative: bool = False,
+    index: _ProgramIndex | None = None,
+) -> tuple[set[str], set[str]]:
     """Walk calls from ``entry`` over a compiled program dict.
 
     Returns ``(reached, events)``: every facet/workflow declaration visited
@@ -1421,9 +1653,8 @@ def _reach(program: dict, entry: str, *, conservative: bool = False) -> tuple[se
     drift check uses the latter: reaching too much can only report a revision
     stale that is not, while reaching too little would hide one that is.
     """
-    graph: dict[str, list[str]] = {}
-    kind: dict[str, str] = {}
-    _build_call_graph(program, "", graph, kind)
+    idx = index or _ProgramIndex.of(program)
+    graph, kind = idx.graph, idx.kind
     by_short: dict[str, list[str]] = {}
     for qn in graph:
         by_short.setdefault(qn.rsplit(".", 1)[-1], []).append(qn)

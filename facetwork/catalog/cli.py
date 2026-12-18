@@ -332,11 +332,21 @@ def _cmd_check(svc: Any, args: argparse.Namespace) -> int:
     t0 = time.monotonic()
     records = svc.check_revisions(args.slug or None, record=not args.no_record)
     elapsed = time.monotonic() - t0
+    # serve is read from live runners now, never recorded (design §4), and it
+    # never changes the exit code: whether the fleet runs a workflow is a
+    # deployment choice, and fw maint unsatisfiable alarms on real pending work.
+    serve = {(s["slug"], s["version"]): s["serve"] for s in svc.serve_revisions(args.slug or None)}
 
     if args.json:
         from dataclasses import asdict
 
-        print(json.dumps([asdict(r) for r in records], indent=2))
+        rows = []
+        for r in records:
+            row = asdict(r)
+            if (r.slug, r.version) in serve:
+                row["serve"] = serve[(r.slug, r.version)]
+            rows.append(row)
+        print(json.dumps(rows, indent=2))
         return 0
 
     for r in records:
@@ -356,6 +366,14 @@ def _cmd_check(svc: Any, args: argparse.Namespace) -> int:
             f"{first.get('rule_id', '?')} in {where}{more}{ack}"
         )
 
+    for (slug, version), s in sorted(serve.items()):
+        if s["state"] != "fail":
+            continue
+        first = s["missing"][0]
+        more = f" (+{s['missing_total'] - 1} more)" if s["missing_total"] > 1 else ""
+        why = " (prompt block: runs only in-process)" if first in s["prompt_only"] else ""
+        print(f"UNSERVABLE {slug} v{version} (published): no live runner serves {first}{why}{more}")
+
     tally: Counter = Counter()
     for r in records:
         state = r.compile.get("state")
@@ -373,6 +391,17 @@ def _cmd_check(svc: Any, args: argparse.Namespace) -> int:
             continue
         parts = [f"{tally[(status, k)]} {k}" for k in ("current", "stale", "unknown")]
         print(f"  {status:<10} " + ", ".join(parts))
+    if serve:
+        st = Counter(s["state"] for s in serve.values())
+        runners = next((s["live_runners"] for s in serve.values()), None)
+        if st["unknown"] == len(serve):
+            reason = next(iter(serve.values()))["reason"]
+            print(f"  {'serve':<10} could not tell ({reason})")
+        else:
+            print(
+                f"  {'serve':<10} {st['ok']} servable, {st['fail']} unservable here, "
+                f"{st['unknown']} unknown (published workflows, {runners} live runner(s))"
+            )
     return 0
 
 

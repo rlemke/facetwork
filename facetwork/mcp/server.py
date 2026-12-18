@@ -506,8 +506,11 @@ def create_server(
                     "authoring), 'review' (candidates exist — inspect first), or "
                     "'author_new' (no good match — author one, which then joins the "
                     "catalog for next time). Each candidate carries its summary (intent), "
-                    "param_schema, entry_workflow, and a 0-1 confidence. The workflow-level "
-                    "analogue of fw_capabilities."
+                    "param_schema, entry_workflow, a 0-1 confidence, 'drift' (does it still "
+                    "compile) and 'serve' (does a live runner serve every event facet it "
+                    "reaches, computed now). A best match that is stale or unservable here "
+                    "is never 'reuse': the verdict drops to 'review' and verdict_reason says "
+                    "why. The workflow-level analogue of fw_capabilities."
                 ),
                 inputSchema={
                     "type": "object",

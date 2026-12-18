@@ -716,3 +716,108 @@ def test_compiler_comparison_against_git():
         pytest.skip("shallow clone: no parent commit to compare against")
     same, why = drift.compiler_matches_fleet({parent})
     assert same is False and "facetwork/validator.py" in why
+
+
+# ---------------------------------------------------------------------------
+# serve: can the fleet run every event facet the entry reaches? (design §3)
+# ---------------------------------------------------------------------------
+
+
+def _runner(svc, handlers, *, name="r1", age_ms=0, state="running"):
+    import time
+
+    from facetwork.runtime.entities import ServerDefinition
+
+    svc._flows.save_server(
+        ServerDefinition(
+            uuid=name,
+            server_group="g",
+            service_name="runner",
+            server_name=name,
+            ping_time=int(time.time() * 1000) - age_ms,
+            handlers=list(handlers),
+            state=state,
+        )
+    )
+
+
+def test_serve_ok_only_when_a_live_runner_advertises_every_reached_facet():
+    svc = _svc()
+    _published_thin(svc, "Good")
+    rev = svc._catalog.get_revision_by_version("drift.lib.Good", 1)
+
+    _runner(svc, ["something.Else"])
+    s = svc.serve_status(rev)
+    assert s["state"] == "fail" and s["missing"] == ["drift.lib.Fetch"]
+    assert s["live_runners"] == 1 and "drift.lib.Fetch" in s["reason"]
+
+    _runner(svc, ["drift.lib.Fetch"], name="r2")
+    s = svc.serve_status(rev)
+    assert s["state"] == "ok" and s["missing"] == [] and s["live_runners"] == 2
+
+
+def test_serve_cannot_tell_without_a_live_fleet():
+    svc = _svc()
+    _published_thin(svc, "Good")
+    rev = svc._catalog.get_revision_by_version("drift.lib.Good", 1)
+    assert svc.serve_status(rev)["state"] == "unknown"  # nobody registered
+    # A runner that serves it but stopped pinging is not a fleet that runs it,
+    # and a shut-down one is not either: both read as no live runners.
+    _runner(svc, ["drift.lib.Fetch"], age_ms=10 * 60_000)
+    _runner(svc, ["drift.lib.Fetch"], name="r2", state="shutdown")
+    s = svc.serve_status(rev)
+    assert s["state"] == "unknown" and s["reason"] == "no live runners"
+
+
+def test_serve_counts_only_what_the_entry_reaches():
+    svc = _svc()
+    _published_thin(svc, "Good")
+    rev = svc._catalog.get_revision_by_version("drift.lib.Good", 1)
+    # drift.lib also declares workflows Good never calls; their facets are not
+    # this entry's business. Fetch is the only event facet Good reaches.
+    _runner(svc, ["drift.lib.Fetch"])
+    assert svc.serve_status(rev)["state"] == "ok"
+
+
+def test_handlerless_builtins_are_never_missing():
+    from facetwork.catalog.service import _handlerless
+
+    assert _handlerless("fw.human.Approve")
+    assert not _handlerless("fw.humanoid.Approve")
+    assert not _handlerless("fw.http.Fetch")
+
+
+def test_get_and_search_carry_serve_and_match_will_not_reuse_an_unservable_best():
+    svc = _svc()
+    _published_thin(svc, "Good")
+    _titled(svc, "drift.lib.Good")
+    _runner(svc, ["something.Else"])
+
+    assert svc.get("drift.lib.Good")["serve"]["state"] == "fail"
+    assert "serve" not in svc.get("drift.lib")  # a library has no entry
+    hit = next(s for s in svc.search("geocode") if s["slug"] == "drift.lib.Good")
+    assert hit["serve"]["state"] == "fail"
+
+    m = svc.match("geocode addresses into points")
+    assert m["best"]["slug"] == "drift.lib.Good"
+    assert m["verdict"] == "review"
+    assert "unservable here" in m["verdict_reason"] and "drift.lib.Fetch" in m["verdict_reason"]
+
+    _runner(svc, ["drift.lib.Fetch"], name="r2")
+    m = svc.match("geocode addresses into points")
+    assert m["verdict"] == "reuse" and m["verdict_reason"] == ""
+
+
+def test_cli_check_reports_unservable_without_changing_the_exit_code(capsys):
+    import argparse
+
+    from facetwork.catalog.cli import _cmd_check
+
+    svc = _svc()
+    _published_thin(svc, "Good")
+    _runner(svc, ["something.Else"])
+    args = argparse.Namespace(slug=[], no_record=True, json=False)
+    assert _cmd_check(svc, args) == 0
+    out = capsys.readouterr().out
+    assert "UNSERVABLE drift.lib.Good v1 (published): no live runner serves drift.lib.Fetch" in out
+    assert "serve      0 servable, 1 unservable here" in out
