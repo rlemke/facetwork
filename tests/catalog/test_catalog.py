@@ -154,6 +154,46 @@ def test_run_creates_bootstrap_task_and_runner():
     assert svc._flows.get_runner(res["runner_id"]) is not None
 
 
+def _live_server(store, handlers):
+    import time
+
+    from facetwork.runtime.entities import ServerDefinition, ServerState
+
+    store.save_server(
+        ServerDefinition(
+            uuid="srv-live",
+            server_group="g",
+            service_name="afl-runner",
+            server_name="host",
+            state=ServerState.RUNNING,
+            ping_time=int(time.time() * 1000),
+            handlers=handlers,
+            task_list="default",
+        )
+    )
+
+
+def test_run_bootstrap_falls_back_to_default_when_namespace_unpolled():
+    # claude.demo has no handler on any live runner, so a bootstrap tagged
+    # "claude" would never be claimed. The catalog run must do what
+    # `fw ffl run` does and route it to "default".
+    svc = _svc()
+    _live_server(svc._flows, ["osm.cache.Download"])
+    svc.save("demo.hello", ffl_source=WF)
+    svc.publish("demo.hello")
+    res = svc.run("demo.hello", inputs={"name": "z"})
+    assert res["task_list"] == "default"
+    assert svc._flows.get_task(res["task_id"]).task_list_name == "default"
+
+
+def test_run_bootstrap_keeps_namespace_when_polled():
+    svc = _svc()
+    _live_server(svc._flows, ["claude.demo.Greet"])
+    svc.save("demo.hello", ffl_source=WF)
+    svc.publish("demo.hello")
+    assert svc.run("demo.hello", inputs={"name": "z"})["task_list"] == "claude"
+
+
 def test_rerun_with_different_params_reuses_pinned_revision():
     svc = _svc()
     svc.save("demo.hello", ffl_source=WF)

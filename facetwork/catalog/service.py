@@ -686,10 +686,14 @@ class CatalogService:
         )
         from facetwork.runtime.types import generate_id
 
+        # Same rule as `fw ffl run`: route the bootstrap by the workflow's
+        # namespace, unless no live runner polls it. A workflow whose own
+        # namespace holds no handlers (`examples.routes.*` composes osm
+        # facets) would otherwise wait on an unpolled list forever.
         try:
-            from facetwork.runtime.task_list_routing import namespace_of
+            from facetwork.runtime.submit import _resolve_bootstrap_list
 
-            resolved_list = task_list or namespace_of(rev.entry_workflow)
+            resolved_list = task_list or _resolve_bootstrap_list(self._flows, rev.entry_workflow)
         except Exception:
             resolved_list = task_list or "default"
 
