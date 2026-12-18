@@ -335,7 +335,10 @@ _verify_platforms() {
 }
 PYBIN_ROLLOUT="${FW_ROOT}/.venv/bin/python3"
 [ -x "$PYBIN_ROLLOUT" ] || PYBIN_ROLLOUT=python3
-_verify_platforms; _vrc=$?
+# Never `f; rc=$?` under `set -e`: a non-zero return kills the script on the
+# spot, so "could not verify" (2, documented as warn-and-continue) aborted the
+# 2026-12-18 rollout with exit 2 and no message, after the image was pushed.
+if _verify_platforms; then _vrc=0; else _vrc=$?; fi
 # Domain-commit parity across architectures. `_verify_platforms` proves each
 # platform EXISTS and has data; it cannot see that they contain DIFFERENT domain
 # code. Each platform clones the fwh_* repos independently at different
