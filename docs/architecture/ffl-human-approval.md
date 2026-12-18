@@ -202,7 +202,7 @@ watched for ten days. So:
    the stored decision, replay idempotent, timeout path, right/approvers checks.
 2. Registration: `human.ffl` accepted as handler-less; any other FFL without a
    handler still fails registration.
-3. Live on MaxPro: a canonical example `20-human-approve.ffl`; run it, see it in
+3. Live on a development host: a canonical example `20-human-approve.ffl`; run it, see it in
    the inbox, approve, check the branch taken and the record; run again and
    reject; run a third time and recreate every runner while it waits, then
    approve.

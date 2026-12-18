@@ -71,7 +71,8 @@ Two further guards on `CatalogService.run`:
   module must import, and its entrypoint must be callable. If any fails, `run`
   raises `CatalogRunBlocked` naming the facet and reason — before any task is
   posted — instead of letting the run dead-letter mid-flight on an unimplemented
-  or unimportable handler (e.g. `osm.Roads.Motorways`, declared with no handler).
+  or unimportable handler (e.g. `osm.Roads.Motorways`, which was declared with no handler; it
+  and 78 other handler-less osm declarations were deleted in December 2026).
   Skipped when no registry is populated (no runner up yet — can't assess). A
   broken *lazy* import inside a dispatched handler body is **not** caught here:
   handler modules commonly host many facets' handlers behind one dispatch

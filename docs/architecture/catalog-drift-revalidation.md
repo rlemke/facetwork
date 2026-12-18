@@ -232,6 +232,15 @@ registers only `FilterRoutesByType` and `RouteStatistics`). The rest are
 in-repo examples not baked into the image (etl, ml, risk, aws.lambda, sitesel)
 and prompt-block examples (debate, research, tools, siteselection).
 
+Fixed 2026-12-17/18 in `fwh_osm`: the 38 osm workflows that reached those
+facets were rewritten to call the served source adapters
+(`osm.Source.PBF.Extract*`, `5ca814b`), and the 79 handler-less declarations
+were deleted (`76842b7`; an 80th, `FilterAmenitiesByCategory`, was renamed to
+the `FilterByCategory` its handler registers). After re-importing
+osm-geocoder (library v5): **143 servable, 24 unservable, 0 unknown**, and none
+of the 24 is an osm workflow. They are the unbaked and prompt-block examples
+above.
+
 ## 6. Triage: `retired`
 
 Today there are two statuses, `draft` and `published`. Add **`retired`**: a

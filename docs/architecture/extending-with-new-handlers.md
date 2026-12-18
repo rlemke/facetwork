@@ -29,7 +29,7 @@ Don't guess whether a capability exists. Compose the FFL and let the tooling tel
 - **The catalog run preflight** — on `fw_catalog_run` (or `CatalogService.run`), every
   event facet reachable from the entry workflow is checked against the fleet registry;
   a missing/unimportable handler → `CatalogRunBlocked` naming the facet, **before any
-  task is posted**. (This is what blocked `osm.Roads.Motorways`, a declared facet with no handler.)
+  task is posted**. (This is what blocked `osm.Roads.Motorways`, a facet declared with no handler; it has since been deleted.)
 - **`fw ffl scaffold --detect-gaps`** — list the handler gaps for a composed
   workflow offline:
 
