@@ -2,12 +2,12 @@
   "by_kind": {
     "literal": {
       "cases": 22,
-      "false_reuse": 1,
+      "false_reuse": 0,
       "scorable": 22,
-      "top1": 0.955,
+      "top1": 1.0,
       "top5": 1.0,
       "unscorable": 0,
-      "verdict": 0.955
+      "verdict": 1.0
     },
     "negative": {
       "cases": 12,
@@ -16,25 +16,25 @@
       "top1": 0.0,
       "top5": 0.0,
       "unscorable": 0,
-      "verdict": 0.833
+      "verdict": 0.917
     },
     "paraphrase": {
       "cases": 30,
-      "false_reuse": 1,
+      "false_reuse": 0,
       "scorable": 30,
-      "top1": 0.233,
-      "top5": 0.467,
+      "top1": 0.433,
+      "top5": 0.6,
       "unscorable": 0,
-      "verdict": 0.033
+      "verdict": 0.167
     }
   },
   "metrics": {
     "cases": 64,
-    "false_reuse": 2,
+    "false_reuse": 0,
     "scorable": 64,
-    "top1": 0.538,
-    "top5": 0.692,
+    "top1": 0.673,
+    "top5": 0.769,
     "unscorable": 0,
-    "verdict": 0.5
+    "verdict": 0.594
   }
 }

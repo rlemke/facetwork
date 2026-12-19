@@ -148,12 +148,12 @@ def load_cases(path: Path = CASES_PATH) -> list[Case]:
 
 def snapshot_catalog(service: CatalogService) -> dict:
     """The parts of the catalog the matcher reads, one resolved revision per
-    workflow entry. FFL bodies and parameter defaults are left out: the matcher
-    never reads them, and defaults can hold site values (URLs, paths)."""
+    entry. Libraries are kept although no case can name one: ``match`` must
+    leave them out, and only a snapshot that holds them can show it does. FFL
+    bodies and parameter defaults are left out: the matcher never reads them,
+    and defaults can hold site values (URLs, paths)."""
     rows: list[dict] = []
     for e in service._catalog.list_entries():
-        if e.kind == KIND_LIBRARY:
-            continue
         rev = service._resolve_revision(e.slug, None, prefer_published=False)
         if rev is None:
             continue
@@ -257,7 +257,9 @@ def score_case(case: Case, res: dict, known: set[str]) -> CaseResult:
     best_slug = best["slug"] if best else None
     conf = float(best["confidence"]) if best else 0.0
     cands = [c["slug"] for c in res.get("candidates") or []]
-    intent = _match_verdict(conf) if res.get("terms") and best else "author_new"
+    intent = res.get("intent_verdict") or (
+        _match_verdict(conf) if res.get("terms") and best else "author_new"
+    )
     accepted = [s for s in case.expect_slugs if s in known]
     unscorable = [s for s in case.expect_slugs if s not in known]
     labels: list[str] = []

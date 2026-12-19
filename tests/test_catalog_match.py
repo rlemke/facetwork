@@ -5,8 +5,10 @@ from __future__ import annotations
 from facetwork.catalog.entities import STATUS_PUBLISHED, CatalogEntry, CatalogRevision
 from facetwork.catalog.service import (
     CatalogService,
+    _field_words,
     _match_score,
     _match_verdict,
+    _stem,
     _tokenize_request,
 )
 
@@ -19,6 +21,65 @@ def test_tokenize_drops_filler_and_short_words():
     assert "the" not in toks and "me" not in toks and "all" not in toks
     # de-duplicated, lowercased
     assert _tokenize_request("Roads roads ROADS") == ["roads"]
+
+
+def test_tokenize_drops_bare_numbers():
+    # a number is a parameter value ("more than 500 feet"), never intent
+    assert _tokenize_request("trails below 500 feet") == ["trails", "below", "feet"]
+
+
+def test_field_words_split_qualified_camel_case_names():
+    words = _field_words("osm.Elevation.Workflows.FindLowElevationTrails")
+    assert {"osm", "elevation", "find", "low", "trail"} <= words
+    assert _field_words("BuildAllStateGraphs") == {"build", "all", "state", "graph"}
+    assert "pbf" in _field_words("osm.workflows.sourced.BicycleRoutesPBF")
+
+
+def test_stem_meets_word_forms():
+    assert _stem("amenities") == _stem("amenity")
+    assert _stem("routes") == _stem("route")
+    assert _stem("address") == "address"  # -ss is not a plural
+
+
+def test_match_is_by_word_not_substring():
+    # "low" used to hit inside "workflows", so every qualified slug matched it
+    entry = _entry("osm.Elevation.RegionWorkflows.FindHighElevationHikingTrailsByRegion")
+    _, hit, _ = _match_score(["low"], entry, _rev(entry.slug))
+    assert hit == set()
+    entry = _entry("osm.Elevation.Workflows.FindLowElevationTrails")
+    _, hit, named = _match_score(["low", "trails"], entry, _rev(entry.slug))
+    assert hit == named == {"low", "trails"}
+
+
+def test_match_synonyms_meet():
+    entry = _entry("examples.routes.BicycleRoutesMap")
+    _, hit, _ = _match_score(["bike"], entry, _rev(entry.slug))
+    assert hit == {"bike"}
+
+
+def test_prose_only_hits_count_for_less():
+    # the same two words, in the name vs only in the summary
+    named = CatalogService(
+        _FakeCatalog([(_entry("x.FloodRisk"), [_rev("x.FloodRisk")])]), flow_store=None
+    ).match("flood risk")
+    prose = CatalogService(
+        _FakeCatalog([(_entry("x.Y"), [_rev("x.Y", summary="flood risk")])]), flow_store=None
+    ).match("flood risk")
+    assert named["best"]["confidence"] == 1.0
+    assert prose["best"]["confidence"] == 0.75
+    assert prose["verdict"] == "reuse"  # a summary that answers in full still reuses
+
+
+def test_match_leaves_libraries_out_unless_asked():
+    lib = CatalogEntry(
+        slug="pkg", title="", description="", tags=[], latest_version=1, kind="library"
+    )
+    svc = CatalogService(
+        _FakeCatalog([(lib, [_rev("pkg", facets=["osm.Supermarket.FindAreas"])])]),
+        flow_store=None,
+    )
+    assert svc.match("supermarket areas")["count"] == 0
+    assert svc.match("supermarket areas", kind="library")["best"]["slug"] == "pkg"
 
 
 def test_match_verdict_thresholds():
@@ -63,8 +124,8 @@ def test_match_score_weights_summary_over_description():
         summary="",
     )
     # term in the authoring summary scores higher than the same term only in description.
-    s_summary, _ = _match_score(["supermarket"], _entry("x"), rev_summary)
-    s_desc, _ = _match_score(["supermarket"], entry, rev_desc)
+    s_summary, _, _ = _match_score(["supermarket"], _entry("x"), rev_summary)
+    s_desc, _, _ = _match_score(["supermarket"], entry, rev_desc)
     assert s_summary > s_desc
 
 

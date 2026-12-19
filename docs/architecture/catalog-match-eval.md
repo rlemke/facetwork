@@ -72,6 +72,50 @@ all visible in the per-case output:
 3. **No stemming or synonyms.** `amenities` does not meet `amenity`, `bike`
    does not meet `bicycle`, `railway` does not meet `train`.
 
+## After the matcher fix (2026-12-19)
+
+| | cases | top-1 | top-5 | verdict | false reuse |
+|--|--:|--:|--:|--:|--:|
+| all | 64 | 67% | 77% | 59% | 0 |
+| literal | 22 | 100% | 100% | 100% | 0 |
+| paraphrase | 30 | 43% | 60% | 17% | 0 |
+| negative | 12 | - | - | 92% | 0 |
+
+Same on `--live`. What changed in `CatalogService.match`:
+
+- **Words, not substrings.** Every field is split into words, qualified names
+  and CamelCase included (`FindLowElevationTrails` → find, low, elevation,
+  trail), so a slug says what it is named for and `low` no longer hits
+  `workflows`.
+- **A small stemmer** on both sides (`amenities`/`amenity`, `routes`/`route`)
+  and a short synonym table of vocabulary facts (`bike`/`bicycle`/`cycle`,
+  `rail`/`train`, `walk`/`hike`/`trail`, …), kept general on purpose.
+- **Bare numbers and question filler are dropped** (`500`, `how`, `much`,
+  `which`): they are in every way of asking and say nothing about which
+  workflow is meant.
+- **Ranked by coverage first**, then the weighted score: a workflow matching
+  every request word beats one matching fewer words in more fields (it put
+  `water-level-vs-extent` above the Lake Mead workflow).
+- **A word found only in the prose counts 3/4.** Long summaries share
+  incidental words with unrelated requests ("flat walks that stay below 500
+  feet" reused a reservoir workflow on `flat`, `stay`, `feet`). At 3/4 a
+  request that the summary answers in full still reaches `reuse`, so filling in
+  summaries is not penalised; at 1/2 it never could.
+- **Libraries are not candidates** unless `kind="library"` is asked. A
+  library has no entry workflow, and its `facets_used` spans the whole package,
+  so once facet names were split into words `osm-geocoder` matched almost
+  every request: 6 false reuses on `--live` that the first snapshot, which held
+  no libraries, could not show. The snapshot now holds them.
+
+Two ideas measured and rejected: counting only request words some workflow
+knows (so a place name does not dilute coverage) took false reuse from 2 to
+**16**, since a negative's one shared word then reads as full coverage; and
+capping `reuse` when nothing in the name or tags matched changed no case.
+
+What is left is mostly cause 1: 12 paraphrases share no word with the workflow
+that answers them ("driving directions" vs `RouteViaAPI`). That needs intent
+text in the catalog, not a better matcher.
+
 These are the baseline (`baseline.json`). The test
 `tests/catalog/test_match_eval.py` fails if a change makes any guarded metric
 worse, overall or for one kind of case.

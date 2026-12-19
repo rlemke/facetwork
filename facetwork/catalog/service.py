@@ -460,16 +460,31 @@ class CatalogService:
         for entry in self._catalog.list_entries():
             if kind and entry.kind != kind:
                 continue
+            if entry.kind == KIND_LIBRARY and kind != KIND_LIBRARY:
+                # A library has no entry workflow, so it can never be the
+                # answer to "run this"; and its facets_used spans the whole
+                # package, so it matches almost every request.
+                continue
             rev = self._resolve_revision(entry.slug, None, prefer_published=not include_drafts)
             if rev is None:
                 continue
-            score, hit = _match_score(terms, entry, rev)
+            score, hit, named = _match_score(terms, entry, rev)
             if terms and score == 0:
                 continue
             summary = self._summary(entry, rev)
             summary["summary"] = rev.summary
-            summary["confidence"] = round(len(hit) / len(terms), 2) if terms else 0.0
+            # A word found only in the prose (summary, description) counts for
+            # less than one in the name, tags or facets: long prose shares
+            # incidental words with unrelated requests ("flat", "stay" with a
+            # reservoir workflow). At 3/4 a request the summary answers in full
+            # still reaches reuse.
+            summary["confidence"] = (
+                round((len(named) + _PROSE_ONLY_CREDIT * len(hit - named)) / len(terms), 2)
+                if terms
+                else 0.0
+            )
             summary["matched_terms"] = sorted(hit)
+            summary["name_terms"] = sorted(named)
             summary["drift"] = self._drift_summary(rev)
             if entry.kind != KIND_LIBRARY:
                 summary["serve"] = self.serve_status(rev, live=live, cache=cache)
@@ -479,12 +494,17 @@ class CatalogService:
         # not run as recorded, so it is the weaker answer to the same request.
         # An unservable one ranks below a servable one for the same reason: a
         # run would sit pending with no runner to claim it.
-        ranked.sort(key=lambda x: (-x[0], _rank_penalty(x[1]), x[1]["slug"]))
+        # Coverage first: a workflow matching every request word answers the
+        # request better than one matching fewer words in more fields.
+        ranked.sort(key=lambda x: (-x[1]["confidence"], -x[0], _rank_penalty(x[1]), x[1]["slug"]))
         candidates = [s for _, s in ranked]
         best = candidates[0] if candidates else None
         best_conf = best["confidence"] if best else 0.0
         verdict = _match_verdict(best_conf) if terms else "author_new"
         verdict_reason = ""
+        # The matcher's own judgement of the words, before what the fleet and
+        # the compiler say about the best candidate (what eval-match scores).
+        intent_verdict = verdict
         if verdict == "reuse" and best is not None and best["drift"]["state"] == "stale":
             # Never "reuse" a body today's compiler rejects: the best it gets is
             # a look, with the reason in front of the reader.
@@ -513,6 +533,7 @@ class CatalogService:
             "terms": terms,
             "verdict": verdict,
             "verdict_reason": verdict_reason,
+            "intent_verdict": intent_verdict,
             "best": best,
             "candidates": candidates[: max(1, limit)],
             "count": len(candidates),
@@ -1435,6 +1456,31 @@ _MATCH_STOPWORDS = frozenset(
         "as",
         "it",
         "its",
+        # question and quantity filler: present in every way of asking, so
+        # never a sign of WHICH workflow is meant
+        "how",
+        "much",
+        "many",
+        "does",
+        "what",
+        "which",
+        "where",
+        "when",
+        "who",
+        "can",
+        "there",
+        "have",
+        "has",
+        "each",
+        "every",
+        "more",
+        "than",
+        "into",
+        "over",
+        "their",
+        "them",
+        "about",
+        "across",
     }
 )
 
@@ -1451,34 +1497,115 @@ _MATCH_WEIGHTS = (
 
 
 def _tokenize_request(text: str) -> list[str]:
-    """Lowercase, split on non-alphanumerics, drop short/filler words; de-duped."""
+    """Lowercase, split on non-alphanumerics, drop short/filler words and bare
+    numbers (a number is a parameter value, never a sign of intent); de-duped."""
     seen: list[str] = []
     for tok in re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).split():
-        if len(tok) > 2 and tok not in _MATCH_STOPWORDS and tok not in seen:
+        if len(tok) > 2 and not tok.isdigit() and tok not in _MATCH_STOPWORDS and tok not in seen:
             seen.append(tok)
     return seen
 
 
+def _stem(word: str) -> str:
+    """A deliberately small suffix stripper, applied to BOTH sides of a match so
+    that ``amenities``/``amenity`` and ``routes``/``route`` meet. It need not
+    produce real words, only the same stem for the same word's forms."""
+    w = word
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 4 and w.endswith(("sses", "shes", "ches", "xes", "zes")):
+        return w[:-2]
+    if len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "us", "is")):
+        w = w[:-1]
+    if len(w) > 5 and w.endswith("ing"):
+        w = w[:-3]
+    elif len(w) > 4 and w.endswith("ed"):
+        w = w[:-2]
+    return w
+
+
+_CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
+def _field_words(text: str) -> set[str]:
+    """The stemmed WORDS of a field. Qualified names and CamelCase identifiers
+    are split into their words (``FindLowElevationTrails`` -> find, low,
+    elevation, trail), so a slug says what it is named for; matching is then
+    word against word, never substring (``low`` inside ``workflows`` hit
+    every workflow in the catalog)."""
+    spaced = _CAMEL_RE.sub(" ", text or "")
+    return {_stem(t) for t in re.sub(r"[^a-z0-9]+", " ", spaced.lower()).split() if len(t) > 1}
+
+
+# Words that name the same thing in requests and in workflow names. Small and
+# general on purpose: each group is a fact about the vocabulary (OSM and the
+# domains' own naming), not a fit to one test request. Stemmed on use.
+_MATCH_SYNONYMS: tuple[frozenset[str], ...] = tuple(
+    frozenset(_stem(w) for w in group)
+    for group in (
+        {"bike", "bicycle", "cycle", "cycling", "cycleway"},
+        {"rail", "railway", "train"},
+        {"hike", "hiking", "walk", "walking", "footpath", "trail"},
+        {"town", "city"},
+        {"road", "street", "highway"},
+        {"drive", "driving", "car"},
+        {"park", "green", "playground"},
+        {"geocode", "address", "coordinate"},
+        {"shop", "store", "supermarket"},
+        {"school", "schools"},
+        {"hospital", "healthcare", "clinic", "pharmacy"},
+    )
+)
+
+
+def _expand(term: str) -> frozenset[str]:
+    """A request term's stem plus every stem it is a synonym of."""
+    s = _stem(term)
+    out = {s}
+    for group in _MATCH_SYNONYMS:
+        if s in group:
+            out |= group
+    return frozenset(out)
+
+
+def _match_fields(entry: CatalogEntry, rev: CatalogRevision) -> dict[str, set[str]]:
+    return {
+        "summary": _field_words(rev.summary or ""),
+        "title": _field_words(entry.title or ""),
+        "tags": _field_words(" ".join(entry.tags or [])),
+        "description": _field_words(entry.description or ""),
+        "slug": _field_words(entry.slug or ""),
+        "facets": _field_words(" ".join(rev.facets_used or [])),
+    }
+
+
+#: Fields that NAME a workflow, as opposed to describing it in prose.
+_NAMING_FIELDS = frozenset({"title", "tags", "slug", "facets"})
+
+#: Share of a full hit for a request word found only in the summary or
+#: description (see ``CatalogService.match``).
+_PROSE_ONLY_CREDIT = 0.75
+
+
 def _match_score(
     terms: list[str], entry: CatalogEntry, rev: CatalogRevision
-) -> tuple[int, set[str]]:
-    """Weighted intent score + the set of request terms that hit any field."""
-    text = {
-        "summary": (rev.summary or "").lower(),
-        "title": (entry.title or "").lower(),
-        "tags": " ".join(entry.tags or []).lower(),
-        "description": (entry.description or "").lower(),
-        "slug": (entry.slug or "").replace("-", " ").replace("_", " ").lower(),
-        "facets": " ".join(rev.facets_used or []).lower(),
-    }
+) -> tuple[int, set[str], set[str]]:
+    """Weighted intent score, the request terms that hit any field, and those
+    that hit a field naming the workflow. A term hits a field when its stem,
+    or a synonym's, is one of the field's words."""
+    fields = _match_fields(entry, rev)
     score = 0
     hit: set[str] = set()
+    named: set[str] = set()
     for term in terms:
+        forms = _expand(term)
         for field_name, weight in _MATCH_WEIGHTS:
-            if term in text[field_name]:
+            if forms & fields[field_name]:
                 score += weight
                 hit.add(term)
-    return score, hit
+                if field_name in _NAMING_FIELDS:
+                    named.add(term)
+    return score, hit, named
 
 
 def _rank_penalty(summary: dict) -> int:
