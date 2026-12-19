@@ -1925,6 +1925,8 @@ def _tool_repair_workflow(
             "workflow_id": result["workflow_id"],
             "runner_reset": result["runner_reset"],
             "runner_previous_state": result["runner_previous_state"],
+            "runner_stale_failed_completed": result.get("runner_stale_failed_completed", False),
+            "dead_letter_tasks_reset": len(result.get("dead_letter_tasks_reset", [])),
             "orphaned_tasks_reset": len(result["orphaned_tasks_reset"]),
             "transient_steps_retried": len(result["transient_steps_retried"]),
             "ancestors_reset": len(result["ancestors_reset"]),

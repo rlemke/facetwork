@@ -20,7 +20,7 @@ changes. They keep compiling, keep deploying, and fail only when someone
 finally runs the workflow. This sweeps for that drift on purpose instead of
 discovering it a release later.
 
-Two checks, because the drift that actually bit this fleet was NOT in the FFL:
+Three checks, because the drift that actually bit this fleet was NOT in the FFL:
 
 1. **FFL validation** — every ``.ffl`` in a repo compiled against the current
    compiler. Catches rules that shipped after the FFL was written (relative
@@ -33,6 +33,14 @@ Two checks, because the drift that actually bit this fleet was NOT in the FFL:
    own tests do NOT catch it (they pass ``params`` without ``_step_log``, so the
    branch never runs). One domain had all six handlers dead this way with 48
    tests green.
+
+3. **Own-code imports** (``facetwork/import_audit.py``) — every import of the
+   repo's own packages, relative or absolute, names a module and a name that
+   exist on disk. Static, so it also runs on a checkout with no dependencies.
+   It exists because served is not runnable: handlers import their worker code
+   inside the function body, registration never executes that line, and
+   ``fwh_osm`` had four such imports of things that did not exist (one since
+   the initial import), reached by 38 catalog workflows.
 
 Plus one WARNING that never changes the exit code: a likely unpinned local
 file hand-off between steps (``facetwork/colocate_audit.py``), i.e. a step
@@ -167,6 +175,8 @@ def check_register_handlers(text: str, rel: str) -> list[str]:
     return out
 
 
+from facetwork.ffl_audit_paths import COPY_DIRS, is_vendored  # noqa: E402
+
 DEFAULT_ROOT = os.environ.get("FWH_HANDLERS_ROOT") or str(pathlib.Path.home() / "fw_handlers")
 
 
@@ -181,40 +191,20 @@ class RepoResult:
     #: Likely unpinned LOCAL file hand-offs between steps. Warnings: reported,
     #: never a failure (a heuristic cannot see a handler's real write location).
     handoffs: list[str] = field(default_factory=list)
+    #: Imports of the repo's OWN code that name nothing on disk
+    #: (facetwork/import_audit.py). A failure: served is not runnable.
+    import_hits: list[str] = field(default_factory=list)
 
     @property
     def failed(self) -> bool:
-        return self.status == "drift" or bool(self.contract_hits)
+        return self.status == "drift" or bool(self.contract_hits) or bool(self.import_hits)
 
 
-# Directories that hold COPIES of a repo's own sources. Reading them makes the
-# audit see the same namespace twice and report every reference to it as
-# ambiguous - against two candidates with the SAME fully-qualified name, which is
-# the tell. Measured: one `python -m build --wheel` in fwh_save_earth left a
-# build/lib/ copy and produced 218 phantom "Ambiguous facet reference
-# 'RetryPolicy': could be save_earth.mixins.RetryPolicy,
-# save_earth.mixins.RetryPolicy" errors, which is enough noise to bury a real
-# finding in the tier this audit exists to gate.
-_COPY_DIRS = frozenset(
-    {
-        ".venv",
-        "venv",
-        "site-packages",
-        "build",
-        "dist",
-        "sdist",
-        ".eggs",
-        ".tox",
-        "__pycache__",
-        "node_modules",
-        ".git",
-    }
-)
-
-
-def _is_vendored(path: pathlib.Path) -> bool:
-    """True for a path inside a build artifact or vendored dependency tree."""
-    return any(part in _COPY_DIRS or part.endswith(".egg-info") for part in path.parts)
+# Exclusions live in ffl_audit_paths so every scan here agrees on them.
+# Measured: one `python -m build --wheel` in fwh_save_earth left a build/lib/
+# copy and produced 218 phantom "Ambiguous facet reference" errors.
+_COPY_DIRS = COPY_DIRS
+_is_vendored = is_vendored
 
 
 def ffl_files(repo: pathlib.Path) -> list[pathlib.Path]:
@@ -314,6 +304,7 @@ def audit(
     *,
     check_contracts: bool = True,
     check_handoffs: bool = True,
+    check_imports: bool = True,
     python: str | None = None,
     cwd: str | None = None,
     repo_paths: list[str] | None = None,
@@ -360,8 +351,17 @@ def audit(
             continue  # supplied as a library only
         own = files[r.name]
         contract_hits = scan_contracts(r) if check_contracts else []
+        import_hits: list[str] = []
+        if check_imports:
+            from facetwork.import_audit import scan_imports
+
+            import_hits = [str(f) for f in scan_imports(r)]
         if not own:
-            results.append(RepoResult(r.name, 0, "no-ffl", contract_hits=contract_hits))
+            results.append(
+                RepoResult(
+                    r.name, 0, "no-ffl", contract_hits=contract_hits, import_hits=import_hits
+                )
+            )
             continue
 
         deps = dependencies_for(r.name, defines, uses)
@@ -396,6 +396,7 @@ def audit(
                 [d.replace("fwh_", "") for d in deps],
                 contract_hits,
                 handoffs,
+                import_hits,
             )
         )
     return results
@@ -408,9 +409,13 @@ def _report(results: list[RepoResult], *, quiet: bool) -> None:
         mark = {"ok": "ok", "drift": "DRIFT", "no-ffl": "-"}[r.status]
         if r.contract_hits and mark == "ok":
             mark = "CONTRACT"
+        if r.import_hits and mark == "ok":
+            mark = "IMPORT"
         extra = f"   ({len(r.errors)} errors)" if r.errors else ""
         if r.contract_hits:
             extra += f"   [{len(r.contract_hits)} obsolete API]"
+        if r.import_hits:
+            extra += f"   [{len(r.import_hits)} unresolved import]"
         if r.handoffs:
             extra += (
                 f"   ({len(r.handoffs)} warning)"
@@ -436,8 +441,8 @@ def _report(results: list[RepoResult], *, quiet: bool) -> None:
         print()
     if not failures:
         print(
-            "ALL CLEAN — every domain validates against the current compiler "
-            "and uses no obsolete handler APIs."
+            "ALL CLEAN — every domain validates against the current compiler, "
+            "uses no obsolete handler APIs, and imports only names its own code defines."
         )
         return
     for r in failures:
@@ -450,10 +455,20 @@ def _report(results: list[RepoResult], *, quiet: bool) -> None:
         for hit in r.contract_hits:
             print(f"=== {r.name} — obsolete handler API")
             print("   ", hit)
+        if r.import_hits:
+            print(f"=== {r.name} — {len(r.import_hits)} unresolved import(s) of its own code")
+            for hit in r.import_hits:
+                print("   ", hit)
         print()
     for label, _pat, why in CONTRACT_CHECKS:
         if any(label in h for r in results for h in r.contract_hits):
             print(f"note ({label}): {why}")
+    if any(r.import_hits for r in results):
+        print(
+            "note (unresolved-import): the module or name does not exist in this repo. "
+            "A handler that imports it inside its function still REGISTERS, so the facet "
+            "reads as served and its first task dead-letters."
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -498,6 +513,11 @@ def main(argv: list[str] | None = None) -> int:
         help="skip the unpinned-local-handoff warnings (steps sharing LOCAL files "
         "without a Colocate group)",
     )
+    p.add_argument(
+        "--no-imports",
+        action="store_true",
+        help="skip the static check that imports of a repo's own code resolve",
+    )
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("-q", "--quiet", action="store_true", help="fewer error lines per repo")
     a = p.parse_args(argv)
@@ -511,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         roots,
         check_contracts=not a.no_contracts,
         check_handoffs=not a.no_handoffs,
+        check_imports=not a.no_imports,
         cwd=str(repo_root),
         repo_paths=paths,
     )
@@ -532,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
                         "errors": r.errors,
                         "contract_hits": r.contract_hits,
                         "handoffs": r.handoffs,
+                        "import_hits": r.import_hits,
                     }
                     for r in results
                 ],

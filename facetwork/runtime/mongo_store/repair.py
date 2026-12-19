@@ -27,6 +27,14 @@ def _generate_id() -> str:
     return str(_uuid.uuid4())
 
 
+def _root_completed(steps: list[StepDefinition]) -> bool:
+    """True when the workflow's root step exists and is Complete."""
+    from ..states import StepState
+
+    roots = [s for s in steps if s.object_type == "Workflow"]
+    return bool(roots) and all(s.state == StepState.STATEMENT_COMPLETE for s in roots)
+
+
 class RepairMixin(_MixinBase):
     """Workflow repair operations."""
 
@@ -310,13 +318,101 @@ class RepairMixin(_MixinBase):
 
         return finalized
 
+    def _reopen_runners(self, workflow_id: str, now: int) -> int:
+        """Put a workflow's terminal runners back to ``running``. Returns how many."""
+        res = self._db.runners.update_many(
+            {"workflow_id": workflow_id, "state": {"$in": ["completed", "failed"]}},
+            {"$set": {"state": "running", "end_time": 0, "duration": 0}},
+        )
+        return int(res.modified_count)
+
+    def _requeue_dead_letter(
+        self,
+        t,
+        step_by_id: dict,
+        ancestors_reset: list,
+        workflow_id: str,
+        now: int,
+    ) -> None:
+        """Re-enqueue ONE dead-lettered task and reset its errored step + ancestors.
+
+        Shared by repair check 5 and ``retry_dead_letters`` so the two cannot
+        drift: re-enqueuing only the task (what ``fw maint dead-letters --retry``
+        used to do) completes the task but leaves its step and every ancestor in
+        Error, so the run never resumes.
+        """
+        from ..states import StepState
+
+        error_snippet = (t.error or "")[:100] if isinstance(t.error, str) else str(t.error)[:100]
+        payload = _reset_task_to_pending(now, clear_error=True, reset_retries=True)
+        # A task must not sit out a cooldown inherited from the failure that
+        # killed it.
+        payload["next_retry_after"] = 0
+        self._db.tasks.update_one({"uuid": t.uuid}, {"$set": payload})
+        self._repair_log(
+            step_id=t.step_id,
+            workflow_id=workflow_id,
+            message=f"Repair: dead-letter task re-enqueued — {t.name}, previous error: {error_snippet}",
+            facet_name=t.name,
+        )
+        dl_step = step_by_id.get(t.step_id) or (self.get_step(t.step_id) if t.step_id else None)
+        if dl_step and dl_step.state == StepState.STATEMENT_ERROR:
+            self._reset_failed_step_and_ancestors(dl_step, step_by_id, ancestors_reset)
+
+    def retry_dead_letters(self, task_uuids: list[str]) -> dict:
+        """Re-enqueue specific dead letters AND resume the runs they belong to.
+
+        For each affected workflow: the tasks are re-enqueued with a fresh retry
+        budget, their errored steps and ancestors are reset (the same path as
+        repair check 5), and only THEN is a completed/failed runner reopened —
+        in that order, for the reason given in ``repair_workflow`` check 1.
+
+        Returns ``{"tasks": n, "workflows": k, "runners_reopened": m}``.
+        """
+        from ..entities import TaskState
+
+        out = {"tasks": 0, "workflows": 0, "runners_reopened": 0}
+        if not task_uuids:
+            return out
+        now = _current_time_ms()
+        by_wf: dict[str, list[str]] = {}
+        for d in self._db.tasks.find(
+            {"uuid": {"$in": list(task_uuids)}, "state": TaskState.DEAD_LETTER},
+            {"uuid": 1, "workflow_id": 1},
+        ):
+            by_wf.setdefault(d.get("workflow_id") or "", []).append(d["uuid"])
+        for workflow_id, uuids in by_wf.items():
+            wanted = set(uuids)
+            if workflow_id:
+                tasks = [
+                    t
+                    for t in self.get_tasks_by_workflow(workflow_id)
+                    if t.uuid in wanted and t.state == TaskState.DEAD_LETTER
+                ]
+                step_by_id = {s.id: s for s in self.get_steps_by_workflow(workflow_id)}
+            else:
+                tasks = [t for t in (self.get_task(u) for u in uuids) if t]
+                step_by_id = {}
+            ancestors: list = []
+            for t in tasks:
+                self._requeue_dead_letter(t, step_by_id, ancestors, workflow_id, now)
+                out["tasks"] += 1
+            if workflow_id and tasks:
+                out["workflows"] += 1
+                out["runners_reopened"] += self._reopen_runners(workflow_id, now)
+        return out
+
     def repair_workflow(
         self, runner_id: str, dry_run: bool = False, stranded_min_age_ms: int = 900_000
     ) -> dict:
         """Diagnose and repair a stuck workflow.
 
         Performs seven checks:
-        1. Runner state — if completed/failed but has non-terminal work, reset to running
+        1. Runner state — if completed/failed but has non-terminal work (or this
+           repair re-queued some), reset to running. Judged LAST, after the
+           steps are reset (reopening first raced a live evaluator into failing
+           the run again). A failed runner whose workflow root completed and
+           whose work is all terminal is corrected to completed.
         2. Orphaned tasks — running tasks on dead/shutdown servers -> pending
         3. Transient step errors — connection/timeout errors -> retry (EventTransmit)
         4. Ancestor blocks — reset errored ancestors so execution resumes
@@ -353,7 +449,15 @@ class RepairMixin(_MixinBase):
         steps = list(self.get_steps_by_workflow(workflow_id))
         step_by_id: dict[str, StepDefinition] = {s.id: s for s in steps}
 
-        # -- 1. Check runner state consistency --
+        # -- 1. Runner state consistency: JUDGED LAST, below. --
+        # Reopening the runner first was a race (measured 2026-12-18 on a
+        # sports.publish.UpdateAll run): the runner went back to `running` while
+        # its steps were still in Error, a live runner evaluated the workflow in
+        # that window, saw the errored root and failed the run again — in the
+        # same second. Check 5 then reset the steps, every task completed, the
+        # workflow published, and the run read `failed` for good, because nothing
+        # ever overwrites a failed runner. So the runner is reopened only after
+        # every step and task it needs has been reset.
         terminal_task_states = {
             TaskState.COMPLETED,
             TaskState.FAILED,
@@ -362,14 +466,6 @@ class RepairMixin(_MixinBase):
         }
         has_nonterminal_tasks = any(t.state not in terminal_task_states for t in tasks)
         has_nonterminal_steps = any(not StepState.is_terminal(s.state) for s in steps)
-        if runner.state in (RunnerState.COMPLETED, RunnerState.FAILED):
-            if has_nonterminal_tasks or has_nonterminal_steps:
-                result["runner_reset"] = True
-                if not dry_run:
-                    runner.state = RunnerState.RUNNING
-                    runner.end_time = 0
-                    runner.duration = 0
-                    self.save_runner(runner)
 
         # -- 2. Reset orphaned tasks (running on dead/shutdown servers) --
         # Collect server IDs from running tasks for this workflow
@@ -486,29 +582,9 @@ class RepairMixin(_MixinBase):
                 }
             )
             if not dry_run:
-                error_snippet = (
-                    (t.error or "")[:100] if isinstance(t.error, str) else str(t.error)[:100]
+                self._requeue_dead_letter(
+                    t, step_by_id, result["ancestors_reset"], workflow_id, now
                 )
-                self._db.tasks.update_one(
-                    {"uuid": t.uuid},
-                    {"$set": _reset_task_to_pending(now, clear_error=True, reset_retries=True)},
-                )
-                self._repair_log(
-                    step_id=t.step_id,
-                    workflow_id=workflow_id,
-                    message=(
-                        f"Repair: dead-letter task re-enqueued — {t.name}, "
-                        f"previous error: {error_snippet}"
-                    ),
-                    facet_name=t.name,
-                )
-                # Reset the associated errored step + its ancestors,
-                # mixin-aware.
-                dl_step = step_by_id.get(t.step_id) or self.get_step(t.step_id)
-                if dl_step and dl_step.state == StepState.STATEMENT_ERROR:
-                    self._reset_failed_step_and_ancestors(
-                        dl_step, step_by_id, result["ancestors_reset"]
-                    )
 
         # -- 6. Detect steps marked Complete but with failed tasks --
         # Build task lookup by step_id
@@ -555,6 +631,39 @@ class RepairMixin(_MixinBase):
                                 {"uuid": t.uuid},
                                 {"$set": _reset_task_to_pending(now, clear_error=True)},
                             )
+
+        # -- 1 (judged last). Runner state --
+        # Reopen a terminal runner if work remains OR this repair re-queued some.
+        requeued = bool(
+            result["orphaned_tasks_reset"]
+            or result["transient_steps_retried"]
+            or result["dead_letter_tasks_reset"]
+            or result["inconsistent_steps_reset"]
+        )
+        result["runner_stale_failed_completed"] = False
+        if runner.state in (RunnerState.COMPLETED, RunnerState.FAILED):
+            if has_nonterminal_tasks or has_nonterminal_steps or requeued:
+                result["runner_reset"] = True
+                if not dry_run:
+                    self._reopen_runners(workflow_id, now)
+            elif runner.state == RunnerState.FAILED and _root_completed(steps):
+                # The aftermath of the race above: every step and task is
+                # terminal and the workflow ROOT completed, yet the run reads
+                # failed. Nothing else will ever correct it.
+                result["runner_stale_failed_completed"] = True
+                if not dry_run:
+                    self._db.runners.update_many(
+                        {"workflow_id": workflow_id, "state": RunnerState.FAILED},
+                        {"$set": {"state": RunnerState.COMPLETED}},
+                    )
+                    self._repair_log(
+                        step_id=runner.step_id or "",
+                        workflow_id=workflow_id,
+                        message=(
+                            "Repair: runner was failed although the workflow completed "
+                            "(every step and task terminal, root Complete) — marked completed"
+                        ),
+                    )
 
         # -- 7. Stranded block steps --------------------------------------
         # The failure mode none of checks 1-6 intersect: every task is terminal

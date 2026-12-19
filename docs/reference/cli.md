@@ -228,7 +228,7 @@ list on the command line; run a command with `--help` for its options).
 | Command | What it does |
 |---|---|
 | `fw util check-doc-links` | Validate internal markdown cross-references. |
-| `fw util ffl-audit` | validate every domain repo's FFL + handler contracts against the current runtime |
+| `fw util ffl-audit` | validate every domain repo's FFL, handler contracts and own-code imports against the current runtime (`--no-imports` skips the import check) |
 | `fw util gen-compose` | sync per-domain compose ENV from the catalog into docker-compose.full-stack.yml |
 | `fw util memory-sync` | commit + push this project's Claude memory repo (~/.claude/.../memory) |
 | `fw util serve-map` | serve PMTiles/HTML maps over range-capable HTTP |

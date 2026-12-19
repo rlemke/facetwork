@@ -113,6 +113,8 @@ print()
 
 if result['runner_reset']:
     print(f'  Runner: reset from {result[\"runner_previous_state\"]} -> running')
+elif result.get('runner_stale_failed_completed'):
+    print('  Runner: failed although the workflow completed (every step and task terminal, root Complete) -> completed')
 else:
     print(f'  Runner: OK ({result[\"runner_previous_state\"]})')
 
@@ -159,7 +161,7 @@ if stranded:
         left = len(store.get_stuck_steps_for_workflow(result['workflow_id']))
         print(f'    still stuck after resume: {left}')
 
-total = (1 if result['runner_reset'] else 0) + len(orphaned) + len(retried) + len(ancestors) + len(dead_letter) + len(inconsistent) + (resumed if not dry_run else len(stranded))
+total = (1 if result['runner_reset'] or result.get('runner_stale_failed_completed') else 0) + len(orphaned) + len(retried) + len(ancestors) + len(dead_letter) + len(inconsistent) + (resumed if not dry_run else len(stranded))
 print()
 if total == 0 and not stranded:
     print('No issues found.')

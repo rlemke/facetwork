@@ -312,6 +312,14 @@ Notes for working with `fw`:
   location, with no shared `Colocate` group. Measured 2026-12-12: 9 warnings in
   3 repos; the 6 real ones (`fwh_osm_lz`) are fixed, the other 3 are false
   positives. See [ffl-colocate.md §11](docs/architecture/ffl-colocate.md).
+  (3) **Own-code imports** (`--no-imports` to skip; `facetwork/import_audit.py`) —
+  every import of a repo's OWN packages, relative or absolute, must name a module
+  and a name that exist on disk. Static: imports nothing, so it runs on a bare
+  checkout and on `--root /opt`. ⚠️ **Served is not runnable**: a handler that
+  imports its worker inside the function body still registers, the catalog serve
+  check counts it, and the first task dead-letters. Checked against `fwh_osm` as
+  it was before 2026-12-18: it finds all four such imports (`extract_routes`
+  never written, reached by 38 catalog workflows). 2026-12-19: 0 across 39 repos.
 - **`fw util memory-sync [-m MSG] [--dry]`** — commit + push this project's Claude
   memory directory (`~/.claude/projects/<slug>/memory`, where `<slug>` is the repo
   path with `/` and `_` replaced by `-`; override with `FW_MEMORY_DIR`) to its
@@ -738,7 +746,14 @@ fw maint repair-workflow --dry <runner_id>   # preview without changes
 Also available as a dashboard button ("Repair Workflow" on workflow detail page) and MCP tool (`afl_repair_workflow`).
 
 The repair performs seven checks:
-1. **Runner state** — if completed/failed but has non-terminal work, resets to running
+1. **Runner state** — if completed/failed but has non-terminal work (or the repair
+   re-queued some), resets to running. ⚠️ Judged LAST, after the steps are reset:
+   reopening first let a live runner see the still-errored root and fail the run again
+   in the same second (2026-12-18, a sports publish that then completed all 209 tasks and
+   still read `failed`). A failed run whose root step completed and whose work is all
+   terminal is corrected to `completed`. `fw maint dead-letters --retry` goes through the
+   same path (`MongoStore.retry_dead_letters`), so it now resets the step + ancestors and
+   reopens the run instead of re-enqueuing only the task
 2. **Orphaned tasks** — running tasks on dead/shutdown servers → pending
 3. **Transient step errors** — connection/timeout errors → retry (EventTransmit)
 4. **Ancestor blocks** — resets errored ancestors so execution resumes

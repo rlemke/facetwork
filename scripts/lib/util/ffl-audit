@@ -25,6 +25,7 @@
 #   fw util ffl-audit --json             # machine-readable
 #   fw util ffl-audit --no-contracts     # FFL validation only
 #   fw util ffl-audit --no-handoffs      # skip the unpinned-local-handoff warnings
+#   fw util ffl-audit --no-imports       # skip the own-code import check (served != runnable)
 source "$(dirname "${BASH_SOURCE[0]}")/../_helpers/_bootstrap.sh"
 set -euo pipefail
 

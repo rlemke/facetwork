@@ -44,7 +44,7 @@ import sys
 
 import pymongo
 
-from facetwork.runtime.dead_letters import FORGOTTEN_HOURS, collect, drop, retry
+from facetwork.runtime.dead_letters import FORGOTTEN_HOURS, collect, drop
 
 args = sys.argv[1:]
 if any(a in ("-h", "--help") for a in args):
@@ -124,10 +124,20 @@ if retry_all or retry_name:
             print(f"  {g.name}", file=sys.stderr)
         raise SystemExit(2)
     uuids = [u for g in targets for u in g.uuids]
-    n = retry(db, uuids)
+    # Through the store, not a bare task reset: re-enqueuing only the TASK
+    # completed it but left its step, every ancestor and the run in Error /
+    # failed, so the run never resumed (2026-11-11, 2026-12-18).
+    from facetwork.runtime.mongo_store import MongoStore
+
+    store = MongoStore(database_name=dbname, client=db.client, create_indexes=False)
+    res = store.retry_dead_letters(uuids)
+    n = res["tasks"]
     print(f"re-enqueued {n} task(s) across {len(targets)} facet(s):")
     for g in targets:
         print(f"  {g.name}  ({g.count})")
+    if res["workflows"]:
+        print(f"reset their errored steps in {res['workflows']} run(s); "
+              f"reopened {res['runners_reopened']} finished run(s).")
     print("\nThey will be claimed by a runner that has the handler. If the cause")
     print("was not transient they will dead-letter again — which is the point of")
     print("retrying deliberately rather than on a timer.")
