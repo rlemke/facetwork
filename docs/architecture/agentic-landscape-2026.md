@@ -675,6 +675,10 @@ Sizes: S ≈ days, M ≈ 1–3 weeks, L ≈ a month or more.
   injected URL or path still reaches `fw.exec` or a publisher.
 
 **7. A composition evaluation harness. (M)**
+**Started 2026-12-19:** the free arm, a regression suite for
+`fw_catalog_match` verdicts (`fw ffl catalog eval-match`). First result: 96% of
+literal requests but 3% of paraphrases get the right decision; see
+[catalog-match-eval.md](catalog-match-eval.md). The paid authoring arms are not built.
 - *What:* Run the ablation from the composition paper: the same NL requests,
   authored (a) with `fw_capabilities` plus the catalog, (b) with the library but
   no catalog, and (c) as free Python. Measure validity, success, tokens and

@@ -1,0 +1,615 @@
+{
+ "about": "Gold set for fw ffl catalog eval-match. Each case names EVERY catalog workflow that would answer it; a negative case names none and expects author_new. Labels say what a correct matcher should do, not what today's does. See docs/architecture/catalog-match-eval.md.",
+ "cases": [
+  {
+   "id": "L01",
+   "kind": "literal",
+   "request": "map hiking trails",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "examples.routes.HikingTrailsMap",
+    "osm.workflows.sourced.HikingTrailsPostGIS"
+   ]
+  },
+  {
+   "id": "P01",
+   "kind": "paraphrase",
+   "request": "show me the footpaths and walking routes in Liechtenstein on a map",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "examples.routes.HikingTrailsMap",
+    "osm.workflows.sourced.HikingTrailsPostGIS"
+   ]
+  },
+  {
+   "id": "L02",
+   "kind": "literal",
+   "request": "bicycle routes map",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "examples.routes.BicycleRoutesMap",
+    "osm.workflows.VisualizeBicycleRoutes",
+    "osm.workflows.sourced.BicycleRoutesPBF",
+    "osm.workflows.sourced.BicycleRoutesPostGIS",
+    "osm.workflows.sourced.BicycleRoutesGeoJSON",
+    "examples.routes.NationalCycleNetwork"
+   ]
+  },
+  {
+   "id": "P02",
+   "kind": "paraphrase",
+   "request": "where can I cycle? draw the bike network for Oregon",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "examples.routes.BicycleRoutesMap",
+    "osm.workflows.VisualizeBicycleRoutes",
+    "osm.workflows.sourced.BicycleRoutesPBF",
+    "osm.workflows.sourced.BicycleRoutesPostGIS",
+    "osm.workflows.sourced.BicycleRoutesGeoJSON",
+    "examples.routes.NationalCycleNetwork"
+   ]
+  },
+  {
+   "id": "L03",
+   "kind": "literal",
+   "request": "public transport map",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "examples.routes.PublicTransportMap",
+    "examples.routes.BusRoutesMap",
+    "osm.workflows.TransportMap"
+   ]
+  },
+  {
+   "id": "P03",
+   "kind": "paraphrase",
+   "request": "plot the bus and tram lines of Zurich",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "examples.routes.PublicTransportMap",
+    "examples.routes.BusRoutesMap",
+    "osm.workflows.TransportMap"
+   ]
+  },
+  {
+   "id": "L04",
+   "kind": "literal",
+   "request": "train routes map",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "examples.routes.TrainRoutesMap"
+   ]
+  },
+  {
+   "id": "P04",
+   "kind": "paraphrase",
+   "request": "railway lines across Switzerland drawn on a map",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "examples.routes.TrainRoutesMap"
+   ]
+  },
+  {
+   "id": "L05",
+   "kind": "literal",
+   "request": "places beyond reach",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Spatial.workflows.PlacesBeyondReach"
+   ]
+  },
+  {
+   "id": "P05",
+   "kind": "paraphrase",
+   "request": "find neighbourhoods more than 5 miles from the nearest hospital",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Spatial.workflows.PlacesBeyondReach"
+   ]
+  },
+  {
+   "id": "P06",
+   "kind": "paraphrase",
+   "request": "which areas are far away from any supermarket",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Spatial.workflows.PlacesBeyondReach"
+   ],
+   "note": "the food-desert question PlacesBeyondReach was built for"
+  },
+  {
+   "id": "L06",
+   "kind": "literal",
+   "request": "amenity heatmap",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.heatmap.AmenityHeatmap",
+    "osm.heatmap.ContinentHeatmap"
+   ]
+  },
+  {
+   "id": "P07",
+   "kind": "paraphrase",
+   "request": "density of cafes across Berlin as a heat map",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.heatmap.AmenityHeatmap",
+    "osm.heatmap.ContinentHeatmap"
+   ]
+  },
+  {
+   "id": "P08",
+   "kind": "paraphrase",
+   "request": "where are electric vehicle charging stations concentrated in each subregion",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.heatmap.SubregionChargers",
+    "osm.heatmap.AmenityHeatmap"
+   ]
+  },
+  {
+   "id": "L07",
+   "kind": "literal",
+   "request": "reverse geocode a point",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.geocode.ReverseGeocodePoint"
+   ]
+  },
+  {
+   "id": "P09",
+   "kind": "paraphrase",
+   "request": "what is the street address at latitude 47.1, longitude 9.5",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.geocode.ReverseGeocodePoint"
+   ]
+  },
+  {
+   "id": "L08",
+   "kind": "literal",
+   "request": "geocode an address",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.geocode.GeocodeAddress",
+    "osm.geocode.GeocodeAll"
+   ]
+  },
+  {
+   "id": "P10",
+   "kind": "paraphrase",
+   "request": "turn '10 Downing Street, London' into coordinates",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.geocode.GeocodeAddress",
+    "osm.geocode.GeocodeAll"
+   ]
+  },
+  {
+   "id": "L09",
+   "kind": "literal",
+   "request": "isochrone via the routing API",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Routing.Workflows.IsochroneViaAPI"
+   ]
+  },
+  {
+   "id": "P11",
+   "kind": "paraphrase",
+   "request": "how far can I drive in 30 minutes from the city centre",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Routing.Workflows.IsochroneViaAPI"
+   ]
+  },
+  {
+   "id": "P12",
+   "kind": "paraphrase",
+   "request": "driving directions from Zurich to Bern",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Routing.Workflows.RouteViaAPI",
+    "osm.Routing.Workflows.RouteViaOSRM",
+    "osm.Routing.GraphHopper.Cities.CityRouteMap"
+   ]
+  },
+  {
+   "id": "P13",
+   "kind": "paraphrase",
+   "request": "plan a trip that stops at Basel, Lucerne and Lugano",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Routing.Workflows.MultiStopViaAPI"
+   ]
+  },
+  {
+   "id": "L10",
+   "kind": "literal",
+   "request": "school air quality map",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.SchoolAirQuality.SchoolAirQualityMap"
+   ]
+  },
+  {
+   "id": "P14",
+   "kind": "paraphrase",
+   "request": "how polluted is the air near schools",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.SchoolAirQuality.SchoolAirQualityMap"
+   ]
+  },
+  {
+   "id": "L11",
+   "kind": "literal",
+   "request": "osmose quality check",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.workflows.OsmoseQualityCheck",
+    "osm.workflows.ValidateAndSummarize"
+   ]
+  },
+  {
+   "id": "P15",
+   "kind": "paraphrase",
+   "request": "find errors and data problems in the OpenStreetMap data for a region",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.workflows.OsmoseQualityCheck",
+    "osm.workflows.ValidateAndSummarize"
+   ]
+  },
+  {
+   "id": "L12",
+   "kind": "literal",
+   "request": "large cities map",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.workflows.LargeCitiesMap",
+    "osm.workflows.sourced.LargeCitiesPostGIS",
+    "osm.workflows.DiscoverCitiesAndTowns"
+   ]
+  },
+  {
+   "id": "P16",
+   "kind": "paraphrase",
+   "request": "show every town with more than 100,000 inhabitants",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.workflows.LargeCitiesMap",
+    "osm.workflows.sourced.LargeCitiesPostGIS",
+    "osm.workflows.DiscoverCitiesAndTowns"
+   ]
+  },
+  {
+   "id": "L13",
+   "kind": "literal",
+   "request": "find climbing routes",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Elevation.Workflows.FindClimbingRoutes",
+    "osm.Elevation.RegionWorkflows.FindClimbingRoutesByRegion",
+    "osm.ElevationMap.ClimbingRoutesMap"
+   ]
+  },
+  {
+   "id": "P17",
+   "kind": "paraphrase",
+   "request": "which roads have the steepest ascents",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Elevation.Workflows.FindClimbingRoutes",
+    "osm.Elevation.RegionWorkflows.FindClimbingRoutesByRegion",
+    "osm.ElevationMap.ClimbingRoutesMap"
+   ]
+  },
+  {
+   "id": "L14",
+   "kind": "literal",
+   "request": "low elevation trails",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Elevation.Workflows.FindLowElevationTrails",
+    "osm.Elevation.RegionWorkflows.FindLowElevationTrailsByRegion"
+   ]
+  },
+  {
+   "id": "P18",
+   "kind": "paraphrase",
+   "request": "flat walks that stay below 500 feet",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Elevation.Workflows.FindLowElevationTrails",
+    "osm.Elevation.RegionWorkflows.FindLowElevationTrailsByRegion"
+   ]
+  },
+  {
+   "id": "L15",
+   "kind": "literal",
+   "request": "clip and extract",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Clip.workflows.ClipAndExtract"
+   ]
+  },
+  {
+   "id": "P19",
+   "kind": "paraphrase",
+   "request": "cut out a bounding box and pull the buildings inside it",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Clip.workflows.ClipAndExtract"
+   ]
+  },
+  {
+   "id": "L16",
+   "kind": "literal",
+   "request": "get congressional districts",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "census.tiger.Workflows.GetCongressionalDistricts"
+   ]
+  },
+  {
+   "id": "P20",
+   "kind": "paraphrase",
+   "request": "boundaries of the House of Representatives seats in Ohio",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "census.tiger.Workflows.GetCongressionalDistricts"
+   ]
+  },
+  {
+   "id": "L17",
+   "kind": "literal",
+   "request": "healthcare map",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.workflows.sourced.HealthcareMapPostGIS"
+   ]
+  },
+  {
+   "id": "P21",
+   "kind": "paraphrase",
+   "request": "map the hospitals, clinics and pharmacies in a state",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.workflows.sourced.HealthcareMapPostGIS"
+   ]
+  },
+  {
+   "id": "L18",
+   "kind": "literal",
+   "request": "reservoir storage from USBR",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "s2.reservoir-storage-usbr",
+    "s2.reservoir-storage-vs-extent"
+   ]
+  },
+  {
+   "id": "P22",
+   "kind": "paraphrase",
+   "request": "how much water does Lake Mead hold over time",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "s2.reservoir-storage-usbr",
+    "s2.reservoir-storage-vs-extent"
+   ]
+  },
+  {
+   "id": "P23",
+   "kind": "paraphrase",
+   "request": "has a lake's water level gone up or down, compared with its surface area",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "s2.water-level-vs-extent"
+   ]
+  },
+  {
+   "id": "P24",
+   "kind": "paraphrase",
+   "request": "show how a lake's surface area has shrunk over the years",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "s2.water-extent-timeseries"
+   ]
+  },
+  {
+   "id": "L19",
+   "kind": "literal",
+   "request": "build graphhopper graphs for all states",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.GraphHopper.UnitedStates.BuildAllStateGraphs"
+   ]
+  },
+  {
+   "id": "P25",
+   "kind": "paraphrase",
+   "request": "prepare a routing engine for every US state",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.GraphHopper.UnitedStates.BuildAllStateGraphs"
+   ]
+  },
+  {
+   "id": "L20",
+   "kind": "literal",
+   "request": "analyze parks",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.workflows.AnalyzeParks",
+    "osm.workflows.sourced.AnalyzeParksPBF",
+    "osm.workflows.sourced.AnalyzeParksPostGIS",
+    "osm.workflows.sourced.AnalyzeParksGeoJSON",
+    "osm.workflows.NationalParksAnalysis"
+   ]
+  },
+  {
+   "id": "P26",
+   "kind": "paraphrase",
+   "request": "how much green space and how many playgrounds are there in Denver",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.workflows.AnalyzeParks",
+    "osm.workflows.sourced.AnalyzeParksPBF",
+    "osm.workflows.sourced.AnalyzeParksPostGIS",
+    "osm.workflows.sourced.AnalyzeParksGeoJSON",
+    "osm.workflows.NationalParksAnalysis"
+   ]
+  },
+  {
+   "id": "L21",
+   "kind": "literal",
+   "request": "north america emergency atlas",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.emergency.flows.NorthAmericaEmergencyAtlas",
+    "osm.emergency.flows.ContinentalEmergencyAtlas",
+    "osm.emergency.flows.AnalyzeRegions"
+   ]
+  },
+  {
+   "id": "P27",
+   "kind": "paraphrase",
+   "request": "how long does an ambulance take to reach each city in North America",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.emergency.flows.NorthAmericaEmergencyAtlas",
+    "osm.emergency.flows.ContinentalEmergencyAtlas",
+    "osm.emergency.flows.AnalyzeRegions"
+   ]
+  },
+  {
+   "id": "L22",
+   "kind": "literal",
+   "request": "convert region to geojson",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.convert.ConvertRegionToGeoJson",
+    "osm.convert.ConvertAllRegionsToGeoJson"
+   ]
+  },
+  {
+   "id": "P28",
+   "kind": "paraphrase",
+   "request": "turn the PBF extract for Malta into GeoJSON features",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.convert.ConvertRegionToGeoJson",
+    "osm.convert.ConvertAllRegionsToGeoJson"
+   ]
+  },
+  {
+   "id": "P29",
+   "kind": "paraphrase",
+   "request": "publish the OpenStreetMap change diffs for the last week",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.planet.PublishReplicationDiffs"
+   ]
+  },
+  {
+   "id": "P30",
+   "kind": "paraphrase",
+   "request": "connect cities to each other by road, choosing the cities by population",
+   "expect_verdict": "reuse",
+   "expect_slugs": [
+    "osm.Network.workflows.CityRoutesByPopulation"
+   ]
+  },
+  {
+   "id": "N01",
+   "kind": "negative",
+   "request": "forecast tomorrow's weather in Paris",
+   "expect_verdict": "author_new",
+   "expect_slugs": []
+  },
+  {
+   "id": "N02",
+   "kind": "negative",
+   "request": "map the migration routes of birds",
+   "expect_verdict": "author_new",
+   "expect_slugs": [],
+   "note": "shares map + routes"
+  },
+  {
+   "id": "N03",
+   "kind": "negative",
+   "request": "price history chart for a stock",
+   "expect_verdict": "author_new",
+   "expect_slugs": []
+  },
+  {
+   "id": "N04",
+   "kind": "negative",
+   "request": "summarise a PDF contract",
+   "expect_verdict": "author_new",
+   "expect_slugs": []
+  },
+  {
+   "id": "N05",
+   "kind": "negative",
+   "request": "count the words in a text file",
+   "expect_verdict": "author_new",
+   "expect_slugs": []
+  },
+  {
+   "id": "N06",
+   "kind": "negative",
+   "request": "map of tidal currents in the English Channel",
+   "expect_verdict": "author_new",
+   "expect_slugs": [],
+   "note": "shares map"
+  },
+  {
+   "id": "N07",
+   "kind": "negative",
+   "request": "train a neural network on images of cats",
+   "expect_verdict": "author_new",
+   "expect_slugs": [],
+   "note": "shares train"
+  },
+  {
+   "id": "N08",
+   "kind": "negative",
+   "request": "find the cheapest flights from Boston to Denver",
+   "expect_verdict": "author_new",
+   "expect_slugs": [],
+   "note": "shares find"
+  },
+  {
+   "id": "N09",
+   "kind": "negative",
+   "request": "heat map of clicks on a website",
+   "expect_verdict": "author_new",
+   "expect_slugs": [],
+   "note": "shares heat map"
+  },
+  {
+   "id": "N10",
+   "kind": "negative",
+   "request": "list the planets orbiting stars observed by TESS",
+   "expect_verdict": "author_new",
+   "expect_slugs": []
+  },
+  {
+   "id": "N11",
+   "kind": "negative",
+   "request": "translate a restaurant menu into French",
+   "expect_verdict": "author_new",
+   "expect_slugs": []
+  },
+  {
+   "id": "N12",
+   "kind": "negative",
+   "request": "analyze basketball player shooting percentages",
+   "expect_verdict": "author_new",
+   "expect_slugs": [],
+   "note": "shares analyze"
+  }
+ ]
+}

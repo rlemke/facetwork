@@ -13,6 +13,7 @@
 #   fw ffl catalog check --check     # selfcheck leg: 0 ok / 1 stale published / 2 can't tell
 #   fw ffl catalog retire SLUG [--version N] --note TEXT [--undo]   # withdraw from reuse
 #   fw ffl catalog ack SLUG [--version N] --note TEXT [--undo]      # stale, known, fix pending
+#   fw ffl catalog eval-match [--live] [--check] [--show all]       # score reuse-first matching
 #
 # Connects to MongoDB via .env (FW_MONGODB_URL etc.).
 

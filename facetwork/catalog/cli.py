@@ -207,6 +207,14 @@ def _build_parser() -> argparse.ArgumentParser:
         )
         pt.add_argument("--note", default="", help="Why (required unless --undo)")
         pt.add_argument("--undo", action="store_true", help="Reverse it")
+    from facetwork.catalog import match_eval
+
+    pm = sub.add_parser(
+        "eval-match",
+        help="Score reuse-first matching on a labelled set of requests "
+        "(snapshot by default; --live for the stored catalog)",
+    )
+    match_eval.add_arguments(pm)
     return p
 
 
@@ -579,6 +587,12 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     from facetwork.catalog import backup
 
+    if args.cmd == "eval-match" and not (args.live or args.write_snapshot):
+        # The snapshot run is the CI gate: it must not need a database.
+        from facetwork.catalog import match_eval
+
+        return match_eval.run(args)
+
     try:
         svc = _service(args.config)
     except Exception as e:
@@ -600,6 +614,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd in ("retire", "ack"):
         return _cmd_triage(svc, args)
+
+    if args.cmd == "eval-match":
+        from facetwork.catalog import match_eval
+
+        return match_eval.run(args, live_service=svc)
 
     if args.cmd == "backup":
         summary = backup.export_to_file(svc, args.outfile)
