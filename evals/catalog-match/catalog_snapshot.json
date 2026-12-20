@@ -3463,7 +3463,7 @@
      "bucket"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Re-publishes the OSM extracts of chosen regions from the served planet tree to the object-store bucket, without cutting them again.",
     "version": 1
    }
   },
@@ -3485,7 +3485,7 @@
      "days"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Publishes the OpenStreetMap replication change diffs of every self-hosted region for the last `days` days (the nightly update).",
     "version": 1
    }
   },
@@ -3539,7 +3539,7 @@
      "batch_size"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Updates the OSM planet file, cuts the continent extracts from it again and publishes them to the object-store bucket.",
     "version": 1
    }
   },
