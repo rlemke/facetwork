@@ -14,6 +14,7 @@
 #   fw ffl catalog retire SLUG [--version N] --note TEXT [--undo]   # withdraw from reuse
 #   fw ffl catalog ack SLUG [--version N] --note TEXT [--undo]      # stale, known, fix pending
 #   fw ffl catalog eval-match [--live] [--check] [--show all]       # score reuse-first matching
+#   fw ffl catalog backfill-summaries [--apply]                     # empty summaries <- doc comments
 #
 # Connects to MongoDB via .env (FW_MONGODB_URL etc.).
 

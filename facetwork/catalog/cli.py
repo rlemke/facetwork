@@ -92,6 +92,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Restore records only; do not rebuild runnable flows from FFL",
     )
 
+    pbs = sub.add_parser(
+        "backfill-summaries",
+        help="Fill empty workflow summaries from their doc comments (dry run without --apply)",
+    )
+    pbs.add_argument("--apply", action="store_true", help="Write them (default: only list)")
+
     pi = sub.add_parser("import", help="Import file-based .ffl workflows into the catalog")
     pi.add_argument("path", nargs="+", help=".ffl file(s) or directory(ies)")
     pi.add_argument("--slug", default=None, help="Slug (single file only; default: file stem)")
@@ -619,6 +625,18 @@ def main(argv: list[str] | None = None) -> int:
         from facetwork.catalog import match_eval
 
         return match_eval.run(args, live_service=svc)
+
+    if args.cmd == "backfill-summaries":
+        rows = backup.backfill_summaries(svc, apply=args.apply)
+        counts: dict[str, int] = {}
+        for r in rows:
+            counts[r["action"]] = counts.get(r["action"], 0) + 1
+            if r["action"] != "filled" and r["action"] != "would fill":
+                print(f"  {r['action']:<11} {r['slug']} v{r['version']}")
+        print(", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "nothing to fill")
+        if not args.apply and counts.get("would fill"):
+            print("(dry run; --apply writes them)")
+        return 0
 
     if args.cmd == "backup":
         summary = backup.export_to_file(svc, args.outfile)

@@ -16,14 +16,14 @@
       "top1": 0.0,
       "top5": 0.0,
       "unscorable": 0,
-      "verdict": 0.917
+      "verdict": 0.667
     },
     "paraphrase": {
       "cases": 30,
       "false_reuse": 0,
       "scorable": 30,
-      "top1": 0.433,
-      "top5": 0.6,
+      "top1": 0.567,
+      "top5": 0.833,
       "unscorable": 0,
       "verdict": 0.167
     }
@@ -32,9 +32,9 @@
     "cases": 64,
     "false_reuse": 0,
     "scorable": 64,
-    "top1": 0.673,
-    "top5": 0.769,
+    "top1": 0.75,
+    "top5": 0.904,
     "unscorable": 0,
-    "verdict": 0.594
+    "verdict": 0.547
   }
 }

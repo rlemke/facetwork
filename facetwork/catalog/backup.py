@@ -204,7 +204,7 @@ def import_package(
         CatalogRevision,
         DependencyPin,
     )
-    from .service import CatalogError, _param_schema, _returns_schema
+    from .service import CatalogError, _param_schema, _returns_schema, doc_summary
 
     # 1. Gather all FFL sources (the package + any cross-package merges).
     sources: list[str] = []
@@ -282,6 +282,8 @@ def import_package(
             is_valid=lib_rev.is_valid,
             author="import",
             note=f"from the {lib} package",
+            # A summary someone wrote outlives a re-import; else the doc comment.
+            summary=(existing.summary if existing and existing.summary else doc_summary(wf_ast)),
             created_at=now,
         )
         entry = service._catalog.get_entry(slug) or CatalogEntry(slug=slug, created_at=now)
@@ -297,6 +299,41 @@ def import_package(
         service._catalog.save_revision(rev)
         results.append((slug, rev))
     return results
+
+
+def backfill_summaries(service: Any, *, apply: bool = False) -> list[dict]:
+    """Fill each EMPTY workflow-revision summary from its entry workflow's doc
+    comment. Never overwrites a summary, never touches the body or the
+    version: the summary is descriptive metadata, outside the content hash.
+    Returns one row per revision considered: ``{slug, version, action, summary}``
+    with action ``filled`` (or ``would fill``), ``no doc`` or ``no workflow``."""
+    from .entities import KIND_LIBRARY
+    from .service import doc_summary
+
+    programs: dict[str, dict] = {}
+    rows: list[dict] = []
+    for entry in sorted(service._catalog.list_entries(), key=lambda e: e.slug):
+        if entry.kind == KIND_LIBRARY:
+            continue
+        for rev in service._catalog.get_revisions_for_slug(entry.slug):
+            if rev.summary or not rev.entry_workflow:
+                continue
+            if rev.flow_id not in programs:
+                flow = service._flows.get_flow(rev.flow_id) if rev.flow_id else None
+                programs[rev.flow_id] = (flow.compiled_ast if flow else None) or {}
+            wf_ast = service._find_wf(programs[rev.flow_id], rev.entry_workflow)
+            row = {"slug": entry.slug, "version": rev.version, "summary": ""}
+            if wf_ast is None:
+                row["action"] = "no workflow"
+            elif not (text := doc_summary(wf_ast)):
+                row["action"] = "no doc"
+            else:
+                row.update(action="filled" if apply else "would fill", summary=text)
+                if apply:
+                    rev.summary = text
+                    service._catalog.save_revision(rev)
+            rows.append(row)
+    return rows
 
 
 def import_files(

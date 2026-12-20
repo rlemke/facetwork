@@ -54,7 +54,7 @@
      "congress_number"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Downloads Congressional District boundaries for a state and converts them to GeoJSON.",
     "version": 1
    }
   },
@@ -77,7 +77,7 @@
      "year"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Downloads and converts senate, house, and precinct boundaries for a state to GeoJSON.",
     "version": 1
    }
   },
@@ -99,7 +99,7 @@
      "region_name"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts bicycle routes from a cached region and renders them on a green interactive map.",
     "version": 1
    }
   },
@@ -121,7 +121,7 @@
      "region_name"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts bicycle routes with infrastructure, computes length/count statistics, and renders a map.",
     "version": 1
    }
   },
@@ -143,7 +143,7 @@
      "region_name"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts bus routes and stops from a cached region and renders them on a red map.",
     "version": 1
    }
   },
@@ -165,7 +165,7 @@
      "region_name"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts hiking trails from a cached region and renders them on an orange interactive map.",
     "version": 1
    }
   },
@@ -187,7 +187,7 @@
      "region_name"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts hiking trails with infrastructure, computes length/count statistics, and renders a map.",
     "version": 1
    }
   },
@@ -209,7 +209,7 @@
      "region_name"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Filters to national cycle network (ncn) routes only and renders a dark-green map.",
     "version": 1
    }
   },
@@ -231,7 +231,7 @@
      "region_name"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts all public transport modes (trains, buses, trams) and renders a unified purple map.",
     "version": 1
    }
   },
@@ -253,7 +253,7 @@
      "region_name"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts train routes and stations from a cached region and renders them on a blue map.",
     "version": 1
    }
   },
@@ -1217,7 +1217,7 @@
      "cache_policy"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "North America cities-by-zoom, parallel per-subregion extraction. Same four population bands and zoom tiers as osm.Cities.workflows.CitiesByZoomTiledMap; only the extraction stage differs (fan-out instead of one continental scan).",
     "version": 1
    }
   },
@@ -1257,7 +1257,7 @@
      "title"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "For one region: tier cities into four population/zoom bands, route the top cities of each band over the region's freeway network, and render a zoom-tiled map with one colour per band (dots + routes).",
     "version": 1
    }
   },
@@ -1297,7 +1297,7 @@
      "title"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "North America cities + routes by zoom, parallel per-subregion extraction. Same four bands / one-colour-per-band scheme as CitiesAndRoutesByZoom; only the extraction stage fans out.",
     "version": 1
    }
   },
@@ -1327,7 +1327,7 @@
      "min_pop_d"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "For one OSM region: cache the PBF, extract every populated place with a parseable population >= the smallest tier threshold, tier them into the four zoom bands, and emit a single GeoJSON where each city carries its tier zoom, bbox, location, and tags.",
     "version": 1
    }
   },
@@ -1362,7 +1362,7 @@
      "title"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Renders a MapLibre+PMTiles viewer where the visible city set matches the current zoom level: at zoom 0\u20133 you see only cities >5M; at zoom 4\u20136 cities >1M are added; at zoom 7\u20138 cities >500K are added; at zoom 9+ cities >10K are added. Each layer's tippecanoe `min_zoom` is the first zoom at which it appears. Output is a directory (index.html + four PMTiles archives) and MUST be served over HTTP \u2014 MapLibre relies on Range fetches that file:// does not support. Use `scripts/serve-tiled-map` or any static server.",
     "version": 1
    }
   },
@@ -1389,7 +1389,7 @@
      "category"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Clips `region` to a bounding box, then extracts `category` from the clip. Defaults clip California to the San Francisco Bay Area and extract amenities \u2014 seconds on the ~tens-of-MB clip vs a full-state scan.",
     "version": 1
    }
   },
@@ -1415,7 +1415,7 @@
      "max_elevation_ft"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a region, then finds routes in an alpine elevation band.",
     "version": 1
    }
   },
@@ -1440,7 +1440,7 @@
      "min_gain_ft"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a region, then finds routes with significant elevation gain.",
     "version": 1
    }
   },
@@ -1465,7 +1465,7 @@
      "network"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a region, then finds cycling routes above a given elevation.",
     "version": 1
    }
   },
@@ -1489,7 +1489,7 @@
      "min_elevation_ft"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a region, then finds hiking trails above a given elevation.",
     "version": 1
    }
   },
@@ -1513,7 +1513,7 @@
      "max_elevation_ft"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a region, then finds low-elevation accessible trails.",
     "version": 1
    }
   },
@@ -1538,7 +1538,7 @@
      "max_elevation_ft"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Finds routes that pass through an alpine elevation band (default 8000-14500 ft).",
     "version": 1
    }
   },
@@ -1562,7 +1562,7 @@
      "min_gain_ft"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Finds routes with significant total elevation gain (climbing).",
     "version": 1
    }
   },
@@ -1586,7 +1586,7 @@
      "network"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Finds cycling routes that reach above a given elevation threshold.",
     "version": 1
    }
   },
@@ -1609,7 +1609,7 @@
      "min_elevation_ft"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Finds hiking trails whose maximum elevation exceeds a threshold (default 2000 ft).",
     "version": 1
    }
   },
@@ -1632,7 +1632,7 @@
      "max_elevation_ft"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Finds low-elevation accessible trails that stay below a ceiling (default 500 ft).",
     "version": 1
    }
   },
@@ -1658,7 +1658,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Filters bicycle routes by peak elevation and renders the survivors on an interactive map.",
     "version": 1
    }
   },
@@ -1684,7 +1684,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Full five-stage pipeline: bicycle routes, elevation enrichment, filter, statistics, and map.",
     "version": 1
    }
   },
@@ -1711,7 +1711,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Selects routes with significant elevation gain and renders them on an interactive map.",
     "version": 1
    }
   },
@@ -1738,7 +1738,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Generic elevation map: accepts any route type, filters by peak elevation, and renders.",
     "version": 1
    }
   },
@@ -1764,7 +1764,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Filters hiking trails by peak elevation and renders them on an interactive map.",
     "version": 1
    }
   },
@@ -1787,7 +1787,7 @@
      "recreate"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Builds a single routing graph for Germany.",
     "version": 1
    }
   },
@@ -1810,7 +1810,7 @@
      "recreate"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Builds routing graphs for ten major European countries in parallel.",
     "version": 1
    }
   },
@@ -1833,7 +1833,7 @@
      "recreate"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Builds routing graphs for the US, Canada, and Mexico in parallel.",
     "version": 1
    }
   },
@@ -1858,7 +1858,7 @@
      "cache_policy"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Build a GraphHopper routing graph for every US state, in parallel across the runner fleet. `region_names` defaults to [\"us\"], which ResolveRegions expands to all 51 states (50 + DC) \u2014 no state list is hardcoded here. `profile` selects the GraphHopper vehicle profile (car / bike / foot); `recreate` forces a rebuild even if a cached graph exists. `cache_policy` controls the PBF download: the default \"prefer_cache\" uses an already-cached extract AS-IS without re-downloading (skips Geofabrik revalidation \u2014 fast and resilient when upstream is slow/flaky, at the cost of a potentially out-of-date extract); \"auto\" defers to the runner's FW_OSM_USE_CACHE_IF_PRESENT env; \"refresh\" forces a fresh download.",
     "version": 1
    }
   },
@@ -1881,7 +1881,7 @@
      "recreate"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Builds routing graphs for NY, NJ, MA, PA, and FL in parallel.",
     "version": 1
    }
   },
@@ -1904,7 +1904,7 @@
      "recreate"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Builds routing graphs for California, Oregon, and Washington in parallel.",
     "version": 1
    }
   },
@@ -1927,7 +1927,7 @@
      "cache_policy"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Render an interactive motorway-network map for each named US state, in parallel across the fleet. `state_names` are resolved via ResolveRegions (explicit names, no expansion). `cache_policy` defaults to \"prefer_cache\": reuse the already-built state PBF as-is without re-downloading.",
     "version": 1
    }
   },
@@ -1952,7 +1952,7 @@
      "snap_tolerance_m"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Computes the all-pairs approximate interstate-route matrix between every place in `region` with population >= `min_population`. Defaults to California cities over 1,000,000 (Los Angeles, San Diego, San Jose). `place_type` narrows the population layer (city/town/all).",
     "version": 1
    }
   },
@@ -1977,7 +1977,7 @@
      "road_class"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Fan-out: for every region in `region_names`, download (auto-cache) its PBF and extract the interstate-motorway layer + the cities >= `min_population`. Returns the per-region layer paths as two aggregated lists (one element per region), ready for RenderUSCityRoutesMap. `osm.cache.Download` fetches any region not already cached.",
     "version": 1
    }
   },
@@ -2004,7 +2004,7 @@
      "title"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Fan-in: merge the per-region motorway layers into one network, merge the per-region city layers, route all city pairs over the network, and render routes + cities to an HTML map. Feed it the two lists from CollectRouteLayers. `ref_filter` narrows the network by road `ref` prefix (\"\" = every motorway/freeway, e.g. for Europe; \"I \" = US interstates only).",
     "version": 1
    }
   },
@@ -2035,7 +2035,7 @@
      "title"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Fan-in: same as RenderCityRoutesMap, but the final map is a zoom-tiled MapLibre+PMTiles viewer (via osm.Tiles.BuildVectorTiles + osm.viz.RenderTiledMap) instead of a folium single-HTML page. tippecanoe handles per-zoom geometry simplification, so leave RouteLayer's `simplify_tolerance_m=0` (the default) and let the tiler manage detail. The output dir must be served over HTTP \u2014 e.g. `python -m http.server` in the map directory \u2014 so the browser can Range-fetch the PMTiles archives.",
     "version": 1
    }
   },
@@ -2058,7 +2058,7 @@
      "pairs"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Fan-out approximate routing over a PREBUILT network \u2014 the distributable unit. One ApproxRoute task per (from,to) pair; the N pure tasks are claimed lock-free across the runner fleet, each runner loading the shared network once (read-once-per-runner). This is the workflow used for the multi-server proof: `andThen foreach` over `pairs` fans out, runners on different hosts/containers share the one network artifact. `pairs` is a JSON list of {from_lat, from_lon, to_lat, to_lon}.",
     "version": 1
    }
   },
@@ -2085,7 +2085,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a region name, extracts bicycle routes, filters by elevation, and renders a map.",
     "version": 1
    }
   },
@@ -2112,7 +2112,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a region name, extracts hiking trails, filters by elevation, and renders a map.",
     "version": 1
    }
   },
@@ -2140,7 +2140,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a region name, extracts routes of any type, filters by elevation, and renders a map.",
     "version": 1
    }
   },
@@ -2166,7 +2166,7 @@
      "cache_policy"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolve a state, (cache-hit) build its car graph, take its >100k-pop city centroids, pair them (`strategy`), route every pair through embedded GraphHopper, and render an interactive map of the routes.",
     "version": 1
    }
   },
@@ -2192,7 +2192,7 @@
      "cache_policy"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "The routing half of CityRouteMap, for a cities-centroid GeoJSON that already exists (e.g. produced by a prior populated-places extraction): pair the cities, route every pair through embedded GraphHopper, render.",
     "version": 1
    }
   },
@@ -2219,7 +2219,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Isochrone (reachability area) via API with map rendering.",
     "version": 1
    }
   },
@@ -2244,7 +2244,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Multi-stop route via API with map rendering.",
     "version": 1
    }
   },
@@ -2273,7 +2273,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Route between two points via public API and render the result.",
     "version": 1
    }
   },
@@ -2302,7 +2302,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Route between two points via local OSRM and render the result.",
     "version": 1
    }
   },
@@ -2330,7 +2330,7 @@
      "color"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Maps school air quality exposure: resolves a region, extracts schools, fetches OpenAQ data, correlates, and renders.",
     "version": 1
    }
   },
@@ -2355,7 +2355,7 @@
      "distance_miles"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Maps the populated places of `region` that lie beyond `distance_miles` of the nearest matching amenity/shop \u2014 a parameterized \"X desert\" map. Defaults map California's hospital deserts (places > 10 mi from any hospital). Set tag_key=\"shop\", tag_value=\"supermarket\" for food deserts.",
     "version": 1
    }
   },
@@ -2375,7 +2375,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for all 50 US states plus DC.",
     "version": 1
    }
   },
@@ -2397,7 +2397,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Runs comprehensive analysis for a single region using one CombinedScan pass.",
     "version": 1
    }
   },
@@ -2417,7 +2417,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 1 US state.",
     "version": 1
    }
   },
@@ -2437,7 +2437,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 2 US states.",
     "version": 1
    }
   },
@@ -2457,7 +2457,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 5 US states.",
     "version": 1
    }
   },
@@ -2477,7 +2477,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 10 US states.",
     "version": 1
    }
   },
@@ -2497,7 +2497,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 15 US states.",
     "version": 1
    }
   },
@@ -2517,7 +2517,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 20 US states.",
     "version": 1
    }
   },
@@ -2537,7 +2537,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 25 US states.",
     "version": 1
    }
   },
@@ -2557,7 +2557,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 30 US states.",
     "version": 1
    }
   },
@@ -2577,7 +2577,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 35 US states.",
     "version": 1
    }
   },
@@ -2597,7 +2597,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 40 US states.",
     "version": 1
    }
   },
@@ -2617,7 +2617,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Runs AnalyzeRegion for 45 US states.",
     "version": 1
    }
   },
@@ -2637,7 +2637,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for all 50 US states plus DC.",
     "version": 1
    }
   },
@@ -2657,7 +2657,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for all 1 US states.",
     "version": 1
    }
   },
@@ -2677,7 +2677,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 2 US states.",
     "version": 1
    }
   },
@@ -2697,7 +2697,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 5 US states.",
     "version": 1
    }
   },
@@ -2717,7 +2717,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 10 US states.",
     "version": 1
    }
   },
@@ -2737,7 +2737,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 15 US states.",
     "version": 1
    }
   },
@@ -2757,7 +2757,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 20 US states.",
     "version": 1
    }
   },
@@ -2777,7 +2777,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 25 US states.",
     "version": 1
    }
   },
@@ -2797,7 +2797,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 30 US states.",
     "version": 1
    }
   },
@@ -2817,7 +2817,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 35 US states.",
     "version": 1
    }
   },
@@ -2837,7 +2837,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 40 US states.",
     "version": 1
    }
   },
@@ -2857,7 +2857,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Fetches and aggregates OSM cache data for 45 US states.",
     "version": 1
    }
   },
@@ -2877,7 +2877,7 @@
     "facets_used": [],
     "params": [],
     "status": "published",
-    "summary": "",
+    "summary": "Force-refresh the PBF cache for every region currently cached locally. `ListCachedRegions` enumerates the cache with no network; the foreach re-downloads each region fresh from Geofabrik in parallel across the fleet. The list-typed yield-merge aggregates the refreshed paths. This is the \"update all caches\" entry point \u2014 the inverse of the everyday prefer-cache fast path.",
     "version": 1
    }
   },
@@ -2900,7 +2900,7 @@
      "expand"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Force-refresh the PBF cache for an explicit list of regions. Resolves the names to Regions, then re-downloads each fresh in parallel. `expand` (default \"subregions\") turns a parent name into its leaf extracts, so the default `[\"north-america\"]` refreshes all NA subregions \u2014 the working set the fan-out workflows actually consume. Set `expand = \"none\"` to refresh only the named extracts (e.g. the continent PBFs themselves).",
     "version": 1
    }
   },
@@ -2922,7 +2922,7 @@
      "max_diff_mb"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Update EVERY cached region via replication diffs \u2014 the light, rate-limit- friendly \"update all caches\". `ListCachedRegions` enumerates the cache with no network; the foreach applies each region's daily diffs. Each leaf transfers KB\u2013MB (a day of change), not GB, so unlike `RefreshAllCaches` (full re-pull, which got our IP blocked) this is safe to fan out across the fleet. Stale-beyond-budget / baseline-less regions fall back to a full download internally. The list-typed yield-merge collects the updated paths.",
     "version": 1
    }
   },
@@ -2946,7 +2946,7 @@
      "max_diff_mb"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Update an explicit list of regions via diffs. `expand` (default \"subregions\") turns a parent name into its leaf extracts. The diff-based counterpart of `RefreshRegionCaches`.",
     "version": 1
    }
   },
@@ -2968,7 +2968,7 @@
      "max_pbf_mb"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Convert every CACHED region's PBF to full GeoJSON (osmium export) and return the output paths. ListCachedRegions enumerates only the regions actually present in the cache \u2014 so this needs no region list, never touches the network for enumeration, and naturally skips uncached extracts (e.g. planet). Each region's Download is therefore a cache hit; ToGeoJson then exports the whole PBF to GeoJSON into the configured storage (MinIO on FW_STORAGE=s3). Fans out one conversion per region across the runner fleet via foreach; the list-typed yield aggregates every output path into `outputs`. `max_pbf_mb` (0 = no limit) skips regions whose cached PBF exceeds the limit \u2014 useful on a memory-constrained host where the largest extracts (continents, big countries) OOM or seek-thrash the osmium node index. Skipped regions yield an empty path.",
     "version": 1
    }
   },
@@ -2991,7 +2991,7 @@
      "max_pbf_mb"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Convert ONE named region to GeoJSON: resolve the name, ensure it's cached (Download is a no-op cache hit when present), then osmium-export the whole PBF to GeoJSON in the configured storage (MinIO on s3). Handy for one-offs and for smoke-testing the conversion path on a small region before the bulk run.",
     "version": 1
    }
   },
@@ -3017,7 +3017,7 @@
      "weights"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Region fan-out. NOTE (design doc \u00a76): run continent-scale invocations with bounded region concurrency \u2014 the download/extract tier is the disk-heavy one. The 5-region pilot needs no throttle.",
     "version": 1
    }
   },
@@ -3045,7 +3045,7 @@
      "not_covered"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "The atlas: regions -> merge city layers -> rank -> render.",
     "version": 1
    }
   },
@@ -3070,7 +3070,7 @@
      "weights"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "The published North America atlas: its region list and what it leaves out, kept here so a re-run reproduces the page rather than depending on whoever types the inputs. The United States is not a region here: it has its own atlas, scored state by state, and the page says so.",
     "version": 1
    }
   },
@@ -3095,7 +3095,7 @@
      "expand"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Download every region in `region_names` and return all caches. Accepts any mix of continents, countries, subnational regions, and named features. Each region's PBF download runs as its own parallel sub-block; the resulting OSMCaches aggregate into one list at the workflow's output via the foreach yield-merge. Example invocations (dashboard \"New run\" or `afl run`): region_names = [\"Africa\", \"California\", \"Europe\", \"Quebec\"] \u2192 4 caches (2 continents, 1 US state, 1 Canadian province) region_names = [\"Alps\"] \u2192 7 caches (feature expansion: Austria, Switzerland, France, Italy, Germany, Slovenia, Liechtenstein) region_names = [\"California\", \"Alps\", \"Quebec\"] \u2192 9 caches (1 + 7 + 1) Inspect `diagnostics` for unresolved or ambiguous names when running with `strict = false` (the default).",
     "version": 1
    }
   },
@@ -3117,7 +3117,7 @@
      "address"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Geocodes a single address and returns its coordinates.",
     "version": 1
    }
   },
@@ -3139,7 +3139,7 @@
      "addresses"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Geocodes multiple addresses in parallel using foreach iteration.",
     "version": 1
    }
   },
@@ -3163,7 +3163,7 @@
      "zoom"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Reverse-geocodes a coordinate to its nearest address / place.",
     "version": 1
    }
   },
@@ -3190,7 +3190,7 @@
      "cache_policy"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Single-region heat map (one Geofabrik leaf / one small region). For a CONTINENT or LARGE COUNTRY use ContinentHeatmap instead \u2014 it fans out over the subregions and avoids the big-host whole-PBF download/extract this path would otherwise need. Default = Tesla superchargers in California. Pipeline: Download the region PBF (cache hit if present) -> extract the point category -> ByScript-filter to the features of interest (the default script keeps charging stations whose operator/brand mentions Tesla, or that carry a `socket:tesla*` tag) -> RenderHeatmap. Reusable: `category=\"food\", filter_script=\"props.get('cuisine')=='pizza'\"`, `style=\"grid\"`, a different (small) region \u2014 same facets (category must be a valid CombinedScan category: amenities, food, fuel_charging, parks, water, \u2026).",
     "version": 1
    }
   },
@@ -3217,7 +3217,7 @@
      "cache_policy"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "PREFERRED entry point for any continent or large country. Continent-scale heat map without a bigger host: fan out per state/province (SubregionChargers), merge the small per-leaf filtered point sets into one GeoJSON (MergeLayers), and render a single heat map. Each leaf PBF extracts on a modest host and the N leaves run in parallel across the runner fleet (the whole-continent PBF would need a big box and run serially) \u2014 add runners to go faster. Default = Tesla superchargers across all of North America (64 leaves). Reusable for any \"heatmap of X across <continent/country>\": region_names=[\"Europe\"], a different category/filter_script, style=\"grid\".",
     "version": 1
    }
   },
@@ -3242,7 +3242,7 @@
      "cache_policy"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Inner fan-out: expand `region_names` to their finest-grained Geofabrik leaves (e.g. \"North America\" \u2192 US states + Canadian provinces + Mexico + Greenland) and, IN PARALLEL across the runner fleet, extract + script-filter each leaf. Each leaf PBF is small enough to extract on a modest host, so a continent that the whole-continent path can't handle becomes N independent, parallel sub-jobs. The list-typed `filtered_paths` yield aggregates every leaf's filtered GeoJSON into one list at completion.",
     "version": 1
    }
   },
@@ -3266,7 +3266,7 @@
      "dest"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "THE DEEP REPORT - adds feature counts, which read every byte of every extract. \u26a0\ufe0f Hours, not minutes: 710 s measured on ONE 40 GB extract. Run it deliberately, not on a timer. This is the tier where a per-region fan-out earns its step overhead - each region becomes a visible, independently retryable step, and `limit` bounds how many whole-file scans compete for disk at once. Fan-in needs NO `after` here: the report reads `regions.report`, and a reference already orders a step behind the fan-out - including every iteration, since a foreach parent goes terminal only when all its sub-blocks do. The validator rejects the redundant clause (AFTER_REDUNDANT), which is the right call: `after` is for a dependency with no value flow.",
     "version": 1
    }
   },
@@ -3293,7 +3293,7 @@
      "dest"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "THE ROUTINE REPORT. Header-only, so it is safe to run on a schedule: every region in both stores plus every Overpass mirror, without downloading a single extract.",
     "version": 1
    }
   },
@@ -3321,7 +3321,7 @@
      "bucket"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Build extracts for one admin level from OSM admin boundaries (self-generated polygons \u2014 no external source): generate the boundaries at `admin_level` from `source`, extract each region, and publish. Scoped by the source \u2014 e.g. German L\u00e4nder = source is a germany extract, admin_level=4.",
     "version": 1
    }
   },
@@ -3351,7 +3351,7 @@
      "width"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "FAN-OUT: build one admin level BELOW each direct child of `prefix`, one BuildAdminSet task per child, distributed across the fleet. US counties = prefix \"north-america/us\", admin_level 6: fan a per-STATE BuildAdminSet over the 51 states (each self-generates its counties from that state's extract and keys them north-america/us/<state>/<county> \u2014 nested, so the ~30 states with a \"Washington County\" don't collide). The N states run in PARALLEL across the runner fleet, so wall-clock \u2248 the slowest single state, not the sum. Add runners to go faster. `strategy` \"simple\" suits many small interior regions. WARNING: `unreproducible` aggregates regions published under a child prefix that this admin_level CANNOT regenerate - OSM has no boundary relation for them, or one lacking the required ISO code. Measured 2026-08-31 across the 51 US states: 645 of 3167 counties, about a fifth. They can never be refreshed by this path, so without this the fan-out reports success while that share of the tier ages forever. Aggregated so the total is ONE number, not 51 log lines nobody sums.",
     "version": 1
    }
   },
@@ -3381,7 +3381,7 @@
      "force_refresh"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Distributed fleet run of a self-generated admin set \u2014 one BuildAdminSet task, so it executes atomically on a single fleet host.",
     "version": 1
    }
   },
@@ -3411,7 +3411,7 @@
      "source_region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "End-to-end: download planet -> delta-update -> download all polygons -> extract per-region PBFs -> publish. Run on a schedule to keep the self-hosted \"Geofabrik\" fresh.",
     "version": 1
    }
   },
@@ -3440,7 +3440,7 @@
      "bucket"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Cut a tier from a CONTINENT held in the object store \u2014 the planet is never touched, so this runs ANYWHERE with enough scratch. This is `BuildPlanetExtracts` minus its first two steps. Those two \u2014 DownloadPlanet and UpdatePlanet \u2014 are the only reason the US state tier was pinned to the one host holding the 92 GB master, even though its actual source is the 20 GB north-america extract and its own notes say so (\"~4.4x less I/O AND proportionally less RAM per region\"). The planet was downloaded and updated first purely because the workflow bundled it. Splitting it costs nothing in correctness: `source_region` already existed on ExtractRegions, the resolver now fetches that region from the bucket when it is not in the local tree, and every tier below the continents reads the object store anyway. It buys the state tier the whole fleet instead of one machine.",
     "version": 1
    }
   },
@@ -3515,7 +3515,7 @@
      "force_refresh"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "THE top-level entry point: planet -> continents -> countries -> US states, in one submission, with the ordering and placement rules the chain has always had but that a human had to enforce by hand. Three things are expressed here rather than in an operator's head: 1. ORDER. Each tier is cut from the tier above, read out of the OBJECT STORE - so no value flows between them and the compiler cannot see the edge. `after` is exactly that: the invisible dependency. Building a tier from a stale parent stamps children with a fresh write time over month-old data, and sub-regions carry no replication timestamp, so nothing downstream could ever detect it. 2. PLACEMENT. The planet steps carry `Requires(dataset_planet_gb = 80)`. The 92 GB master exists on ONE host, while every osm runner in the fleet advertises its handler - so without this any of them could claim the work and then try to fetch 92 GB. Runners advertise a dataset dimension only when they can actually stat the file (see base_runner.measured_resources), and an unadvertised dimension makes a runner DECLINE, so this routes to the planet host without naming it. 3. FRESHNESS. RequireFresh gates the country tier on the continents this same run just published, so a partial upstream failure stops the chain instead of silently propagating. Left deliberately OUT: the 3,167-way county tier. It is a separate submission (BuildAdminFanout) because it has frozen before and wants its own `foreach limit`.",
     "version": 1
    }
   },
@@ -3563,7 +3563,7 @@
      "concurrency"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "The shape this exists for: one question, many regions, no rate limit. `limit` is not about politeness here \u2014 there is nobody to be polite to. It bounds how many multi-GB extracts are scanned at once, because the contended resource is this machine's disk.",
     "version": 1
    }
   },
@@ -3585,7 +3585,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts all parks from a region and computes aggregate statistics without visualization.",
     "version": 1
    }
   },
@@ -3608,7 +3608,7 @@
      "min_population"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts cities above a population threshold, computes statistics, and renders a map.",
     "version": 1
    }
   },
@@ -3630,7 +3630,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Discovers cities, towns, and villages in a region and renders cities on a map.",
     "version": 1
    }
   },
@@ -3653,7 +3653,7 @@
      "min_pop"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts cities, filters by minimum population, and renders the qualifying cities on a map.",
     "version": 1
    }
   },
@@ -3675,7 +3675,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts parks, filters to national parks, computes area statistics, and renders a map.",
     "version": 1
    }
   },
@@ -3698,7 +3698,7 @@
      "output_dir"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Runs OSMOSE local verification on a region's PBF and summarizes geometry/tag/reference issues.",
     "version": 1
    }
   },
@@ -3720,7 +3720,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Comprehensive analysis extracting parks, routes, and cities with statistics and a park map overlay.",
     "version": 1
    }
   },
@@ -3744,7 +3744,7 @@
      "max_concurrent"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Builds a routing graph and assigns minimum zoom levels to road edges for low-zoom tile rendering.",
     "version": 1
    }
   },
@@ -3766,7 +3766,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts state-level administrative boundaries and renders them on a map with counts.",
     "version": 1
    }
   },
@@ -3789,7 +3789,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Measures transit accessibility by computing walk-distance bands and detecting coverage gaps.",
     "version": 1
    }
   },
@@ -3811,7 +3811,7 @@
      "gtfs_url"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Downloads a GTFS feed, extracts stops and routes in parallel, and computes transit statistics.",
     "version": 1
    }
   },
@@ -3833,7 +3833,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts bicycle and hiking routes and renders the bicycle layer on a map.",
     "version": 1
    }
   },
@@ -3855,7 +3855,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts bicycle, hiking, train, and bus routes in parallel and aggregates length statistics.",
     "version": 1
    }
   },
@@ -3878,7 +3878,7 @@
      "output_dir"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Validates a cached region's OSM data and produces a summary of valid/invalid entries.",
     "version": 1
    }
   },
@@ -3900,7 +3900,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Caches a region, extracts bicycle routes, and renders them on a map (three-stage pipeline).",
     "version": 1
    }
   },
@@ -3924,7 +3924,7 @@
      "category"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts amenities from PostGIS and computes statistics.",
     "version": 1
    }
   },
@@ -3946,7 +3946,7 @@
      "input_path"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Loads parks from GeoJSON and computes statistics.",
     "version": 1
    }
   },
@@ -3968,7 +3968,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts parks from PBF and computes statistics.",
     "version": 1
    }
   },
@@ -3991,7 +3991,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts parks from PostGIS and computes statistics.",
     "version": 1
    }
   },
@@ -4013,7 +4013,7 @@
      "input_path"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Loads bicycle routes from existing GeoJSON, computes statistics, and renders a map.",
     "version": 1
    }
   },
@@ -4035,7 +4035,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts bicycle routes from PBF, computes statistics, and renders a map.",
     "version": 1
    }
   },
@@ -4058,7 +4058,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts bicycle routes from PostGIS, computes statistics, and renders a map.",
     "version": 1
    }
   },
@@ -4082,7 +4082,7 @@
      "building_type"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts buildings from PostGIS and renders a map.",
     "version": 1
    }
   },
@@ -4105,7 +4105,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts healthcare amenities from PostGIS and renders a map.",
     "version": 1
    }
   },
@@ -4128,7 +4128,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts hiking trails from PostGIS with elevation enrichment.",
     "version": 1
    }
   },
@@ -4152,7 +4152,7 @@
      "min_pop"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts populated cities from PostGIS, filters by minimum population, and renders a map.",
     "version": 1
    }
   },
@@ -4174,7 +4174,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts major roads from PBF and renders a map.",
     "version": 1
    }
   },
@@ -4197,7 +4197,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts major roads from PostGIS and renders a map.",
     "version": 1
    }
   },
@@ -4220,7 +4220,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts roads from PostGIS and parks from PostGIS concurrently, renders both as layers.",
     "version": 1
    }
   },
@@ -4243,7 +4243,7 @@
      "region"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Extracts state boundaries from PostGIS and renders a map.",
     "version": 1
    }
   },
@@ -4551,7 +4551,7 @@
      "x"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Invokes AddOne and returns the incremented result.",
     "version": 1
    }
   },
@@ -4576,7 +4576,7 @@
      "prefer_continent"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a region, downloads its extract, extracts cities, filters by population range, and computes statistics.",
     "version": 1
    }
   },
@@ -4599,7 +4599,7 @@
      "prefer_continent"
     ],
     "status": "published",
-    "summary": "",
+    "summary": "Resolves a geographic name to its Geofabrik download path and metadata. ResolveRegion now yields a single `region: Region` (the legacy `(cache, resolution)` shape was retired in the cross-region migration), so the workflow maps its outputs from `resolved.region.*`. The output field names are kept (`matched_name`, `continent`, `geofabrik_path`) for the test assertions; `matched_name` maps to `region.name`.",
     "version": 1
    }
   }

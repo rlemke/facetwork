@@ -1632,6 +1632,15 @@ def _match_verdict(best_confidence: float) -> str:
 # ---------------------------------------------------------------------------
 
 
+def doc_summary(wf_ast: dict | None) -> str:
+    """The workflow's own doc comment, as a summary of what it is for. The
+    intent text a package import has to hand: without it the matcher sees only
+    the slug (measured 2026-12-19: 140 of 144 stored workflows had no summary,
+    137 of them a doc comment)."""
+    doc = (wf_ast or {}).get("doc") or {}
+    return " ".join(str(doc.get("description") or "").split())
+
+
 def _param_schema(wf_ast: dict) -> list[dict]:
     out = []
     for p in wf_ast.get("params", []) or []:

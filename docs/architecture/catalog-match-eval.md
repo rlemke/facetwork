@@ -116,6 +116,34 @@ What is left is mostly cause 1: 12 paraphrases share no word with the workflow
 that answers them ("driving directions" vs `RouteViaAPI`). That needs intent
 text in the catalog, not a better matcher.
 
+## After the summary backfill (2026-12-19)
+
+`fw ffl catalog backfill-summaries --apply` filled 169 empty workflow summaries
+(every stored revision, not only the 144 the cases use) from each entry
+workflow's own doc comment; 3 have none (`osm.planet.PublishRegions`,
+`PublishReplicationDiffs`, `RefreshContinents`). It never overwrites a
+summary and never changes a body or a version. `import-package` now stores the
+doc comment as the summary itself, keeping one a person wrote.
+
+| | cases | top-1 | top-5 | verdict | false reuse |
+|--|--:|--:|--:|--:|--:|
+| all | 64 | 75% | 90% | 55% | 0 |
+| literal | 22 | 100% | 100% | 100% | 0 |
+| paraphrase | 30 | 57% | 83% | 17% | 0 |
+| negative | 12 | - | - | 67% | 0 |
+
+The right workflow is found much more often (paraphrase top-5 60% → 83%) and
+nothing is reused wrongly. The verdict did not improve: most paraphrases name a
+place no workflow mentions ("Zurich", "Denver"), so they rarely cover enough
+words for `reuse`. And 4 negatives instead of 1 now get `review` ("count the
+words in a text file" meets an OSM report on `count` and `file`), which costs
+a person a look, not a wrong run. Accepted deliberately, and recorded as the
+new baseline.
+
+Measured and rejected on the way: adding each workflow's call targets to
+`facets_used` (worse on every metric) and weighting request words by rarity
+(negatives 100%, but paraphrase verdict 17% → 7% and one false reuse).
+
 These are the baseline (`baseline.json`). The test
 `tests/catalog/test_match_eval.py` fails if a change makes any guarded metric
 worse, overall or for one kind of case.
