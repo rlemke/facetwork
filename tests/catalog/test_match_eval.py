@@ -225,3 +225,29 @@ def test_matching_is_no_worse_than_the_baseline(capsys):
     )
     rc = me.run(args)
     assert rc == 0, capsys.readouterr().err
+
+
+def test_semantic_matching_is_no_worse_than_its_baseline(capsys):
+    """The same gate for the semantic arm. Skipped where the optional model is
+    not installed (CI), so the word-only gate above is the one that always runs."""
+    import pytest
+
+    pytest.importorskip("fastembed")
+    from facetwork.catalog import semantic
+
+    if semantic.default_embedder() is None:
+        pytest.skip("semantic matching disabled or the model did not load")
+    args = Namespace(
+        live=False,
+        write_snapshot=False,
+        cases=str(me.CASES_PATH),
+        snapshot=str(me.SNAPSHOT_PATH),
+        baseline=None,
+        check=True,
+        write_baseline=False,
+        show="none",
+        json=False,
+        semantic=True,
+    )
+    rc = me.run(args)
+    assert rc == 0, capsys.readouterr().err

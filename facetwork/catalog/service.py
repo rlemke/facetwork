@@ -438,6 +438,7 @@ class CatalogService:
         kind: str | None = None,
         include_drafts: bool = True,
         limit: int = 5,
+        embedder: Any = None,
     ) -> dict:
         """Reuse-first matching: given a natural-language *request*, find the
         catalog workflow that already satisfies that request *family* — matched
@@ -457,6 +458,7 @@ class CatalogService:
         ranked: list[tuple[int, dict]] = []
         live = self.live_handlers()
         cache: dict = {}
+        pairs: list[tuple[CatalogEntry, CatalogRevision]] = []
         for entry in self._catalog.list_entries():
             if kind and entry.kind != kind:
                 continue
@@ -466,10 +468,28 @@ class CatalogService:
                 # package, so it matches almost every request.
                 continue
             rev = self._resolve_revision(entry.slug, None, prefer_published=not include_drafts)
-            if rev is None:
-                continue
+            if rev is not None:
+                pairs.append((entry, rev))
+
+        # Semantic similarity (optional): finds a workflow that shares no word
+        # with the request. Blended with word coverage, never used alone.
+        sem: list[float] = [0.0] * len(pairs)
+        if embedder is not None and terms and pairs:
+            from facetwork.catalog import semantic
+
+            sims = semantic.similarities(
+                embedder,
+                request,
+                [
+                    semantic.entry_text(e.slug, e.title, r.summary, e.description, e.tags)
+                    for e, r in pairs
+                ],
+            )
+            sem = [semantic.scaled(s) for s in sims]
+
+        for (entry, rev), sem_score in zip(pairs, sem):
             score, hit, named = _match_score(terms, entry, rev)
-            if terms and score == 0:
+            if terms and score == 0 and sem_score == 0:
                 continue
             summary = self._summary(entry, rev)
             summary["summary"] = rev.summary
@@ -478,11 +498,14 @@ class CatalogService:
             # incidental words with unrelated requests ("flat", "stay" with a
             # reservoir workflow). At 3/4 a request the summary answers in full
             # still reaches reuse.
-            summary["confidence"] = (
-                round((len(named) + _PROSE_ONLY_CREDIT * len(hit - named)) / len(terms), 2)
-                if terms
-                else 0.0
+            words = (
+                (len(named) + _PROSE_ONLY_CREDIT * len(hit - named)) / len(terms) if terms else 0.0
             )
+            summary["word_confidence"] = round(words, 2)
+            if embedder is not None:
+                summary["semantic"] = round(sem_score, 2)
+                words = (1 - _SEMANTIC_WEIGHT) * words + _SEMANTIC_WEIGHT * sem_score
+            summary["confidence"] = round(words, 2)
             summary["matched_terms"] = sorted(hit)
             summary["name_terms"] = sorted(named)
             summary["drift"] = self._drift_summary(rev)
@@ -531,6 +554,7 @@ class CatalogService:
         return {
             "request": request,
             "terms": terms,
+            "semantic_model": getattr(embedder, "name", None),
             "verdict": verdict,
             "verdict_reason": verdict_reason,
             "intent_verdict": intent_verdict,
@@ -1581,6 +1605,10 @@ def _match_fields(entry: CatalogEntry, rev: CatalogRevision) -> dict[str, set[st
 
 #: Fields that NAME a workflow, as opposed to describing it in prose.
 _NAMING_FIELDS = frozenset({"title", "tags", "slug", "facets"})
+
+#: Weight of semantic similarity in a candidate's confidence when an embedder
+#: is given; the rest is word coverage (see ``CatalogService.match``).
+_SEMANTIC_WEIGHT = 0.5
 
 #: Share of a full hit for a request word found only in the summary or
 #: description (see ``CatalogService.match``).

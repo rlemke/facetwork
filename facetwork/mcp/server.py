@@ -1761,7 +1761,14 @@ def _tool_catalog_match(arguments: dict[str, Any], get_store: Any) -> list[TextC
             limit = int(limit)
         except (TypeError, ValueError):
             limit = 5
-        result = svc.match(arguments.get("request", ""), kind=arguments.get("kind"), limit=limit)
+        from facetwork.catalog import semantic
+
+        result = svc.match(
+            arguments.get("request", ""),
+            kind=arguments.get("kind"),
+            limit=limit,
+            embedder=semantic.default_embedder(),
+        )
         return _catalog_text(result)
     except Exception as e:
         return _catalog_text({"error": str(e)})

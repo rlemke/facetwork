@@ -82,6 +82,52 @@ def test_match_leaves_libraries_out_unless_asked():
     assert svc.match("supermarket areas", kind="library")["best"]["slug"] == "pkg"
 
 
+class _FakeEmbedder:
+    """Vectors over a tiny concept vocabulary, so "directions" and "route"
+    land together though they share no word."""
+
+    name = "fake"
+    _CONCEPTS = (("route", "directions", "drive"), ("park", "green"), ("water", "lake"))
+
+    def _vec(self, text):
+        t = text.lower()
+        return [float(any(w in t for w in group)) for group in self._CONCEPTS] + [0.01]
+
+    def embed_query(self, text):
+        return self._vec(text)
+
+    def embed_passages(self, texts):
+        return [self._vec(t) for t in texts]
+
+
+def _semantic_service():
+    pairs = [
+        (_entry("osm.RouteViaAPI"), [_rev("osm.RouteViaAPI")]),
+        (_entry("osm.AnalyzeParks"), [_rev("osm.AnalyzeParks")]),
+    ]
+    return CatalogService(_FakeCatalog(pairs), flow_store=None)
+
+
+def test_semantic_finds_a_workflow_sharing_no_word():
+    svc = _semantic_service()
+    assert svc.match("driving directions to Bern")["count"] == 0  # words alone: nothing
+    res = svc.match("driving directions to Bern", embedder=_FakeEmbedder())
+    assert res["semantic_model"] == "fake"
+    assert res["best"]["slug"] == "osm.RouteViaAPI"
+    assert res["best"]["word_confidence"] == 0.0
+    assert res["best"]["semantic"] == 1.0
+    # blended, never semantic alone: half weight cannot reach reuse by itself
+    assert res["best"]["confidence"] == 0.5
+    assert res["verdict"] == "review"
+
+
+def test_no_embedder_means_words_only():
+    res = _semantic_service().match("analyze parks")
+    assert res["semantic_model"] is None
+    assert "semantic" not in res["best"]
+    assert res["best"]["confidence"] == res["best"]["word_confidence"] == 1.0
+
+
 def test_match_verdict_thresholds():
     assert _match_verdict(0.6) == "reuse"
     assert _match_verdict(0.45) == "review"

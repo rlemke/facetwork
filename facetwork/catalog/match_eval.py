@@ -55,6 +55,9 @@ EVAL_DIR = Path(__file__).resolve().parents[2] / "evals" / "catalog-match"
 CASES_PATH = EVAL_DIR / "cases.json"
 SNAPSHOT_PATH = EVAL_DIR / "catalog_snapshot.json"
 BASELINE_PATH = EVAL_DIR / "baseline.json"
+#: The semantic arm's baseline (``--semantic``), kept apart: it depends on an
+#: optional model, so the word-only baseline stays the gate everywhere.
+SEMANTIC_BASELINE_PATH = EVAL_DIR / "baseline.semantic.json"
 
 KINDS = ("literal", "paraphrase", "negative")
 VERDICTS = ("reuse", "review", "author_new")
@@ -292,7 +295,9 @@ def _strength(verdict: str) -> int:
     return {"author_new": 0, "review": 1, "reuse": 2}[verdict]
 
 
-def evaluate(service: CatalogService, cases: list[Case], *, limit: int = 5) -> dict:
+def evaluate(
+    service: CatalogService, cases: list[Case], *, limit: int = 5, embedder: Any = None
+) -> dict:
     """Run every case and aggregate. Returns {metrics, by_kind, results, ...}."""
     # What match() can return: workflow entries with a live (non-retired) revision.
     known = {
@@ -301,7 +306,10 @@ def evaluate(service: CatalogService, cases: list[Case], *, limit: int = 5) -> d
         if e.kind != KIND_LIBRARY
         and service._resolve_revision(e.slug, None, prefer_published=False) is not None
     }
-    results = [score_case(c, service.match(c.request, limit=limit), known) for c in cases]
+    results = [
+        score_case(c, service.match(c.request, limit=limit, embedder=embedder), known)
+        for c in cases
+    ]
     return {
         "metrics": _metrics(results),
         "by_kind": {k: _metrics([r for r in results if r.case.kind == k]) for k in KINDS},
@@ -444,7 +452,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--cases", default=str(CASES_PATH), help="gold set (JSON)")
     p.add_argument("--snapshot", default=str(SNAPSHOT_PATH), help="catalog snapshot (JSON)")
-    p.add_argument("--baseline", default=str(BASELINE_PATH), help="baseline metrics (JSON)")
+    p.add_argument("--baseline", default=None, help="baseline metrics (JSON)")
     p.add_argument(
         "--check",
         action="store_true",
@@ -457,6 +465,12 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
         "--write-snapshot",
         action="store_true",
         help="refresh the snapshot from the stored catalog (implies --live)",
+    )
+    p.add_argument(
+        "--semantic",
+        action="store_true",
+        help="blend in semantic similarity (needs fastembed); judged against "
+        "baseline.semantic.json unless --baseline is given",
     )
     p.add_argument("--show", choices=("failures", "all", "none"), default="failures")
     p.add_argument("--json", action="store_true")
@@ -478,8 +492,21 @@ def run(args: argparse.Namespace, live_service: Any = None) -> int:
     else:
         service = service_from_snapshot(json.loads(Path(args.snapshot).read_text()))
         source = f"snapshot {Path(args.snapshot).name}"
-    report = evaluate(service, cases)
-    report["source"] = source
+    embedder = None
+    if getattr(args, "semantic", False):
+        from facetwork.catalog import semantic
+
+        embedder = semantic.default_embedder()
+        if embedder is None:
+            print(
+                "--semantic: no embedder (install fastembed; FW_CATALOG_SEMANTIC=0?)",
+                file=sys.stderr,
+            )
+            return 2
+    if args.baseline is None:
+        args.baseline = str(SEMANTIC_BASELINE_PATH if embedder is not None else BASELINE_PATH)
+    report = evaluate(service, cases, embedder=embedder)
+    report["source"] = source + (f", semantic {embedder.name}" if embedder is not None else "")
     if args.json:
         print(json.dumps(report_json(report), indent=2))
     else:

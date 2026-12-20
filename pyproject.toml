@@ -61,6 +61,11 @@ dashboard = [
     "jinja2>=3.1",
     "markdown>=3.5",
 ]
+semantic = [
+    # Optional semantic similarity for fw_catalog_match (facetwork/catalog/semantic.py):
+    # a local ONNX model, no torch. Without it matching is by words alone.
+    "fastembed>=0.4",
+]
 mcp = [
     # Cap below 2.0: mcp 2.0 renamed the Tool field (inputSchema -> input_schema)
     # and dropped Server.list_tools, which facetwork/mcp/server.py uses. Unpinned,

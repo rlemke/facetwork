@@ -91,7 +91,7 @@ list on the command line; run a command with `--help` for its options).
 | Command | What it does |
 |---|---|
 | `fw ffl bake-envs` | sweep FFL for `environment` decls and materialize their venvs (FW_ENV_ROOT) |
-| `fw ffl catalog` | Claude workflow catalog: backup / restore / import; `check` (drift + serve verdicts, `--check` for selfcheck), `retire`, `ack`, `eval-match` (score reuse-first matching on a labelled request set; snapshot by default, `--live`, `--check` against the baseline), `backfill-summaries [--apply]` (fill empty workflow summaries from their doc comments; never overwrites). |
+| `fw ffl catalog` | Claude workflow catalog: backup / restore / import; `check` (drift + serve verdicts, `--check` for selfcheck), `retire`, `ack`, `eval-match` (score reuse-first matching on a labelled request set; snapshot by default, `--live`, `--check` against the baseline, `--semantic` to blend in embedding similarity), `backfill-summaries [--apply]` (fill empty workflow summaries from their doc comments; never overwrites). |
 | `fw ffl catalog-import-all` | Import EVERY discoverable example package's FFL into the Claude workflow catalog. |
 | `fw ffl compile` | Compile FFL source files to JSON workflow definitions. |
 | `fw ffl lsp` | Start the FFL language server (LSP) on stdio, for editors. |

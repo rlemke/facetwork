@@ -144,6 +144,44 @@ Measured and rejected on the way: adding each workflow's call targets to
 `facets_used` (worse on every metric) and weighting request words by rarity
 (negatives 100%, but paraphrase verdict 17% → 7% and one false reuse).
 
+## Semantic similarity (2026-12-20)
+
+`fw_catalog_match` can blend in an embedding score
+(`facetwork/catalog/semantic.py`): a local model (fastembed, ONNX, no torch;
+`BAAI/bge-small-en-v1.5`, about 67 MB, downloaded once) embeds each workflow's
+name, summary, description and tags. Requests never leave the machine.
+Optional: `pip install -e '.[semantic]'`; without it, or with
+`FW_CATALOG_SEMANTIC=0`, matching is by words alone and the result's
+`semantic_model` is `null`. The MCP tool uses it when it is there; each
+candidate then carries `word_confidence`, `semantic` and the blended
+`confidence`.
+
+Similarity alone cannot decide reuse. Right answers to paraphrases scored
+0.57-0.83 and requests nothing answers reached 0.68, so similarity is scaled
+(0.5 → 0, 0.85 → 1) and blended with word coverage at weight 0.5:
+
+| weight | para top-1 | para top-5 | para verdict | negatives | false reuse |
+|--:|--:|--:|--:|--:|--:|
+| 0 (words only) | 57% | 83% | 17% | 67% | 0 |
+| 0.2 | 67% | 87% | 20% | 67% | 0 |
+| 0.4 | 70% | 90% | 20% | 75% | 0 |
+| **0.5** | **77%** | **90%** | **23%** | **75%** | **0** |
+| 0.6 | 77% | 93% | 27% | 75% | 0 |
+| 0.7 | 73% | 93% | 27% | 75% | 0 |
+| 1.0 (similarity only) | 60% | 90% | 33% | 67% | **2** |
+
+0.5 is the middle of the range where nothing is reused wrongly, not its best
+point, because the weight and the scaling were both chosen on these 64 cases.
+`eval-match --semantic` measures it against its own baseline
+(`baseline.semantic.json`); the word-only baseline stays the gate that always
+runs, since CI does not install the model. Same numbers on `--live`.
+
+What is left: 16 paraphrases find the right workflow first but stay at
+`review` (blended confidence 0.3-0.58), and 3 negatives get `review`. Both are
+the cheap failure. Lowering the reuse threshold would be the next lever; it was
+not tried, because every false reuse so far has come from a confident wrong
+match, and the threshold is what stops them.
+
 These are the baseline (`baseline.json`). The test
 `tests/catalog/test_match_eval.py` fails if a change makes any guarded metric
 worse, overall or for one kind of case.
