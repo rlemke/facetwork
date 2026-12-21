@@ -33,7 +33,7 @@ if [ -z "$IMAGE" ]; then
     IMAGE="$("$PY" -c "
 import pymongo, os
 u = os.environ.get('FW_MONGODB_URL') or 'mongodb://afl-mongodb:27017'
-c = pymongo.MongoClient(u, serverSelectionTimeoutMS=4000)['facetwork'].fleet_config.find_one({}) or {}
+c = pymongo.MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(u), serverSelectionTimeoutMS=4000)['facetwork'].fleet_config.find_one({}) or {}
 print(((c.get('roles') or {}).get('osm-geocoder', {}) or {}).get('image') or '')
 " 2>/dev/null)"
 fi

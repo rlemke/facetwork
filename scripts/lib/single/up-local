@@ -88,7 +88,7 @@ PYTHON="$FW_ROOT/.venv/bin/python3"
 
 if ! "$PYTHON" -c "
 from pymongo import MongoClient
-c = MongoClient('$MONGO_URL', serverSelectionTimeoutMS=3000)
+c = MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials('$MONGO_URL'), serverSelectionTimeoutMS=3000)
 c.admin.command('ping')
 print('  MongoDB: OK')
 " 2>/dev/null; then

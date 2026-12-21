@@ -87,7 +87,7 @@ def main() -> int:
         return 2
 
     try:
-        db = pymongo.MongoClient(a.mongo, serverSelectionTimeoutMS=8000).get_database(a.database)
+        db = pymongo.MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(a.mongo), serverSelectionTimeoutMS=8000).get_database(a.database)
         # ⚠️ NOT filtered to tasks that declare a constraint. The handler-name
         # dimension applies to EVERY task, and the task it strands declares
         # nothing at all: an event-facet task whose facet no live runner has a

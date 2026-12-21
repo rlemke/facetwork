@@ -60,7 +60,7 @@ def main() -> int:
         return 2
     try:
         url = a.mongo
-        db = pymongo.MongoClient(url, serverSelectionTimeoutMS=8000).get_database(a.database)
+        db = pymongo.MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(url), serverSelectionTimeoutMS=8000).get_database(a.database)
         running = list(db.tasks.find({"state": "running"},
                                      {"uuid": 1, "name": 1, "server_id": 1, "updated": 1,
                                       "task_heartbeat": 1, "timeout_ms": 1,

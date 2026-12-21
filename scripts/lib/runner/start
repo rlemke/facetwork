@@ -287,7 +287,7 @@ if u.hostname and u.hostname.startswith("afl-"):
     if _ip:
         netloc = f"{_ip}:{u.port or 27017}"
         url = urlunparse((u.scheme, netloc, u.path, u.params, u.query, u.fragment))
-MongoClient(url, serverSelectionTimeoutMS=5000).admin.command("ping")
+MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(url), serverSelectionTimeoutMS=5000).admin.command("ping")
 PYEOF
         then echo "  ✓ MongoDB reachable: $FW_MONGODB_URL"
         else

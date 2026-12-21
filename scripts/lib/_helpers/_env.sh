@@ -39,6 +39,25 @@ _fw_warn_legacy_env() {
 }
 _fw_warn_legacy_env
 
+# MongoDB credentials live in this host's chmod-600 fleet-secrets.env (written by
+# `fw db auth push`), never in .env or a committed file. Only the two Mongo keys
+# are taken from it here -- sourcing the whole file would hand every API key in
+# it to all 62 scripts that source this one. They are not folded into
+# FW_MONGODB_URL: every client adds them at connect time
+# (facetwork.mongo_auth.with_credentials), so the URL stays printable.
+_FW_SECRETS="${FW_SECRETS_FILE:-$HOME/.facetwork/fleet-secrets.env}"
+if [[ -r "$_FW_SECRETS" && -z "${FW_MONGODB_PASSWORD:-}" ]]; then
+    while IFS='=' read -r _k _v; do
+        _k="${_k#export }"; _k="${_k// /}"
+        case "$_k" in
+            FW_MONGODB_USERNAME|FW_MONGODB_PASSWORD|FW_MONGODB_AUTH_SOURCE)
+                _v="${_v%\"}"; _v="${_v#\"}"; _v="${_v%\'}"; _v="${_v#\'}"
+                export "$_k=$_v" ;;
+        esac
+    done < "$_FW_SECRETS"
+    unset _k _v
+fi
+
 # Auto-fallback: if FW_MONGODB_URL is unreachable, try localhost.
 # Only runs the check if a Python interpreter is available.
 _PYTHON="${_ENV_PROJECT_DIR}/.venv/bin/python3"
@@ -48,7 +67,7 @@ if command -v "$_PYTHON" &>/dev/null 2>&1 && "$_PYTHON" -c "import pymongo" 2>/d
         "$_PYTHON" -c "
 from pymongo import MongoClient; import sys, os
 try:
-    MongoClient(os.environ.get('FW_MONGODB_URL','mongodb://localhost:27017'), serverSelectionTimeoutMS=2000).server_info()
+    MongoClient((lambda u: __import__('facetwork.mongo_auth', fromlist=['w']).with_credentials(u) if __import__('importlib.util').util.find_spec('facetwork') else u)(os.environ.get('FW_MONGODB_URL','mongodb://localhost:27017')), serverSelectionTimeoutMS=2000).server_info()
 except Exception:
     sys.exit(1)
 " 2>/dev/null

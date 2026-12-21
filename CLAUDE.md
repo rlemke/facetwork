@@ -29,7 +29,7 @@ fw db postgis vacuum          # nested groups work
 ```
 
 Groups: **`install`** (toolchain/venv/examples/**check**) · **`single`** (local dev stack:
-up/down/rebuild) · **`db`** (mongo/postgres/import-pg/check + `postgis` subgroup) ·
+up/down/rebuild) · **`db`** (mongo/postgres/import-pg/check/**auth** + `postgis` subgroup) ·
 **`runner`** (start/stop/drain/list/**scale**) · **`fleet`** (status/get/set/secret/
 agent/**rollout**/**verify-baked**/**agent-image**/**scale**/**registry-setup**/**allow-restart**/**router**/rolling-deploy/simulate) · **`ffl`**
 (compile/run/publish/seed/scaffold/catalog/**bake-envs**/**lsp**/**approvals**/**approve**/**reject**) · **`maint`** (disk-guard/**disk-recover**/repair-workflow/
@@ -76,6 +76,19 @@ Notes for working with `fw`:
   with no repo `.venv` (system Homebrew python is PEP 668-locked) needs `fw install repo`
   first to create one; if `FW_ENV_ROOT` (default `/opt/fw_envs`) isn't writable,
   point it somewhere that is and export the same value for the runners.
+- **`fw db auth create-users | push HOST… | status`** — MongoDB authentication.
+  Two users (`fw_app`: readWriteAnyDatabase + clusterMonitor; `fw_admin`: root);
+  credentials live ONLY in each host's chmod-600 `~/.facetwork/fleet-secrets.env`
+  (`mongo-admin.env` for the admin) and are added at connect time by
+  `facetwork.mongo_auth.with_credentials` (env first, then that file), so URLs,
+  `.env.fleet`, the catalog and logs stay credential-free. The fleet agent hands
+  containers the credentialed URL, so runners and the polyglot agents need no
+  change. Loopback URLs get no credentials (a local database lacks the users).
+  ⚠️ Order is the zero-downtime property: create users → push → roll out →
+  `status` shows 0 unauthenticated → only then add `--auth` to mongod. Credentials
+  for a user that does not exist fail every login; users nobody requires change
+  nothing. Measured 2026-12-21 before any of it: 59 connections, 0 authenticated.
+  See [docs/operations/mongo-auth.md](docs/operations/mongo-auth.md).
 - **`fw fleet allow-restart [--user U] [--check] [--uninstall]`** — install a polkit
   rule so this host's owner can restart/stop/start **and** enable/disable the
   fleet-agent with **no sudo**. Run it ONCE per host, under sudo, at provisioning

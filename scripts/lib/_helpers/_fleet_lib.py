@@ -35,7 +35,9 @@ def _mongo_ok(url: str, timeout_ms: int = 5000) -> bool:
     try:
         from pymongo import MongoClient
 
-        MongoClient(url, serverSelectionTimeoutMS=timeout_ms).admin.command("ping")
+        from facetwork.mongo_auth import with_credentials
+
+        MongoClient(with_credentials(url), serverSelectionTimeoutMS=timeout_ms).admin.command("ping")
         return True
     except Exception:
         return False

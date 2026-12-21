@@ -198,7 +198,7 @@ def main() -> int:
     except ImportError:
         print("pymongo not installed", file=sys.stderr)
         return 2
-    db = pymongo.MongoClient(a.mongo, serverSelectionTimeoutMS=8000).get_database(
+    db = pymongo.MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(a.mongo), serverSelectionTimeoutMS=8000).get_database(
         os.environ.get("FW_MONGODB_DATABASE") or "facetwork")
 
     rid = a.runner_id

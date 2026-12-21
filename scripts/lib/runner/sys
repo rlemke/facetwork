@@ -64,7 +64,7 @@ def main() -> int:
         print("needs pymongo", file=sys.stderr)
         return 2
     url = a.mongo or "mongodb://localhost:27017"
-    db = pymongo.MongoClient(url, serverSelectionTimeoutMS=8000).get_database(
+    db = pymongo.MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(url), serverSelectionTimeoutMS=8000).get_database(
         os.environ.get("FW_MONGODB_DATABASE") or "facetwork")
 
     now = int(time.time() * 1000)

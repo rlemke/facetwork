@@ -55,7 +55,18 @@ class MongoDBConfig:
         Returns:
             A MongoDB connection URI.
         """
-        return self.url
+        from .mongo_auth import with_credentials
+
+        if not self.username or not self.password:
+            return with_credentials(self.url)
+        return with_credentials(
+            self.url,
+            {
+                "FW_MONGODB_USERNAME": self.username,
+                "FW_MONGODB_PASSWORD": self.password,
+                "FW_MONGODB_AUTH_SOURCE": self.auth_source,
+            },
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a plain dictionary."""

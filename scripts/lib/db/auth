@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+# fw-summary: MongoDB authentication: create the fleet's users, push credentials, audit connections
+#
+# The fleet database ran with no users at all: anyone who could reach :27017
+# could rewrite fleet_config and so choose the image every host runs. This
+# command is the tooling for closing that, in an order that never takes the
+# fleet down:
+#
+#   1. fw db auth create-users     users exist; nothing enforces them yet
+#   2. fw db auth push HOST...     each host's private secrets file gets them
+#   3. (rollout / agent restart)   every client connects WITH credentials
+#   4. fw db auth status           every connection authenticated? (exit 0)
+#   5. enforce on the database host (--auth), see docs/operations/mongo-auth.md
+#
+# Credentials never appear on a command line or in output: they are written to
+# chmod-600 files (~/.facetwork/fleet-secrets.env for the application user,
+# ~/.facetwork/mongo-admin.env for the administrator) and sent over ssh stdin.
+#
+# Exit codes for status: 0 every client connection is authenticated, 1 some
+# are not (or enforcement is off), 2 could not tell.
+"""Create MongoDB users, distribute credentials, and audit who connects without them."""
+from __future__ import annotations
+
+import argparse
+import collections
+import os
+import pathlib
+import secrets
+import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "_helpers"))
+from _dotenv import load_env  # noqa: E402
+
+load_env(__file__)
+
+HOME = pathlib.Path.home() / ".facetwork"
+APP_FILE = HOME / "fleet-secrets.env"
+ADMIN_FILE = HOME / "mongo-admin.env"
+APP_USER = "fw_app"
+ADMIN_USER = "fw_admin"
+APP_ROLES = [
+    {"role": "readWriteAnyDatabase", "db": "admin"},
+    # getDefaultRWConcern (the start-up write-concern check) and currentOp
+    {"role": "clusterMonitor", "db": "admin"},
+]
+
+
+def _read_env(path: pathlib.Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not path.exists():
+        return out
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[7:]
+        if "=" in line and not line.startswith("#"):
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+
+def _set_env_lines(path: pathlib.Path, values: dict[str, str], header: str) -> None:
+    """Replace (or add) KEY=value lines in a chmod-600 env file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = path.read_text().splitlines() if path.exists() else [header]
+    keys = set(values)
+    kept = [
+        ln for ln in lines
+        if not any(ln.strip().removeprefix("export ").startswith(k + "=") for k in keys)
+    ]
+    kept += [f"export {k}={v}" for k, v in values.items()]
+    old = os.umask(0o077)
+    try:
+        path.write_text("\n".join(kept) + "\n")
+    finally:
+        os.umask(old)
+    path.chmod(0o600)
+
+
+def _admin_url(url: str) -> str:
+    from facetwork.mongo_auth import with_credentials
+
+    a = _read_env(ADMIN_FILE)
+    if a.get("FW_MONGODB_ADMIN_USERNAME") and a.get("FW_MONGODB_ADMIN_PASSWORD"):
+        return with_credentials(
+            url,
+            {
+                "FW_MONGODB_USERNAME": a["FW_MONGODB_ADMIN_USERNAME"],
+                "FW_MONGODB_PASSWORD": a["FW_MONGODB_ADMIN_PASSWORD"],
+                "FW_MONGODB_AUTH_LOOPBACK": "1",
+            },
+        )
+    return url
+
+
+def _client(url: str, admin: bool = True):
+    import pymongo
+
+    return pymongo.MongoClient(_admin_url(url) if admin else url, serverSelectionTimeoutMS=6000)
+
+
+def _enforced(url: str) -> bool | None:
+    """True when the server refuses an unauthenticated read; None if unreachable."""
+    import pymongo
+    from pymongo.errors import OperationFailure, PyMongoError
+
+    try:
+        pymongo.MongoClient(url, serverSelectionTimeoutMS=6000).list_database_names()
+        return False
+    except OperationFailure:  # unauthorized: auth is enforced
+        return True
+    except PyMongoError:
+        return None
+
+
+def cmd_create_users(a) -> int:
+    c = _client(a.mongo)
+    existing = {u["user"] for u in c.admin.command("usersInfo")["users"]}
+    made = []
+    for user, roles, envfile, keys, header in (
+        (ADMIN_USER, [{"role": "root", "db": "admin"}], ADMIN_FILE,
+         ("FW_MONGODB_ADMIN_USERNAME", "FW_MONGODB_ADMIN_PASSWORD"),
+         "# Facetwork MongoDB ADMINISTRATOR credentials. chmod 600, do NOT commit, do not copy to runner hosts."),
+        (APP_USER, APP_ROLES, APP_FILE,
+         ("FW_MONGODB_USERNAME", "FW_MONGODB_PASSWORD"),
+         "# Facetwork fleet per-host secrets. chmod 600, do NOT commit."),
+    ):
+        if user in existing and not a.rotate:
+            print(f"{user}: exists (use --rotate to set a new password)")
+            continue
+        pw = secrets.token_hex(24)  # hex: safe in a URL and in a shell file unquoted
+        if user in existing:
+            c.admin.command("updateUser", user, pwd=pw, roles=roles)
+        else:
+            c.admin.command("createUser", user, pwd=pw, roles=roles)
+        # write the new password BEFORE anything can need it; a later step that
+        # fails leaves a file that matches the server
+        _set_env_lines(envfile, {keys[0]: user, keys[1]: pw}, header)
+        made.append(user)
+        print(f"{user}: {'password rotated' if user in existing else 'created'}; credentials in {envfile}")
+    if made and APP_USER in made:
+        print("next: fw db auth push HOST... so every host's runners and tools get them")
+    return 0
+
+
+_REMOTE_MERGE = r"""
+set -eu
+f="$1"; shift
+mkdir -p "$(dirname "$f")"; umask 077
+new="$(cat)"
+tmp="$f.tmp.$$"
+{ [ -f "$f" ] && grep -v -E "^(export )?($*)=" "$f" || true; printf '%s\n' "$new"; } > "$tmp"
+chmod 600 "$tmp"; mv "$tmp" "$f"
+"""
+
+
+def _push_one(target: str, path_rel: str, values: dict[str, str]) -> bool:
+    body = "\n".join(f"export {k}={v}" for k, v in values.items())
+    keys = "|".join(values)
+    r = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target,
+         "bash", "-c", _REMOTE_MERGE.replace("'", "'\"'\"'").join(["'", "'"]),
+         "merge", f"$HOME/{path_rel}", f"'{keys}'"],
+        input=body, text=True, capture_output=True, timeout=60,
+    )
+    if r.returncode != 0:
+        print(f"{target}: FAILED ({(r.stderr or r.stdout).strip()[:200]})", file=sys.stderr)
+        return False
+    return True
+
+
+def cmd_push(a) -> int:
+    app = _read_env(APP_FILE)
+    vals = {k: app[k] for k in ("FW_MONGODB_USERNAME", "FW_MONGODB_PASSWORD") if k in app}
+    if len(vals) != 2:
+        print(f"no application credentials in {APP_FILE}; run create-users first", file=sys.stderr)
+        return 2
+    adm = _read_env(ADMIN_FILE)
+    avals = {k: adm[k] for k in ("FW_MONGODB_ADMIN_USERNAME", "FW_MONGODB_ADMIN_PASSWORD") if k in adm}
+    bad = 0
+    for t in a.hosts:
+        ok = _push_one(t, ".facetwork/fleet-secrets.env", vals)
+        if ok and a.admin:
+            ok = len(avals) == 2 and _push_one(t, ".facetwork/mongo-admin.env", avals)
+        print(f"{t}: {'ok' if ok else 'FAILED'}{' (+admin)' if ok and a.admin else ''}")
+        bad += 0 if ok else 1
+    if not bad:
+        print("next: restart each host's fleet-agent (or roll out) so its runners get them")
+    return 1 if bad else 0
+
+
+def cmd_status(a) -> int:
+    from pymongo.errors import PyMongoError
+
+    enf = _enforced(a.mongo)
+    if enf is None:
+        print("could not reach MongoDB", file=sys.stderr)
+        return 2
+    try:
+        c = _client(a.mongo)
+        users = sorted(u["user"] for u in c.admin.command("usersInfo")["users"])
+        ops = c.admin.command("currentOp", {"$all": True})["inprog"]
+    except PyMongoError as exc:
+        print(f"could not query MongoDB as an administrator: {type(exc).__name__}", file=sys.stderr)
+        return 2
+    print(f"users:       {', '.join(users) or '(none)'}")
+    print(f"enforcement: {'ON' if enf else 'off (anyone on the network can read and write)'}")
+    rows: collections.Counter = collections.Counter()
+    for o in ops:
+        if "client" not in o:
+            continue
+        ip = o["client"].rsplit(":", 1)[0]
+        drv = ((o.get("clientMetadata") or {}).get("driver") or {}).get("name", "?")
+        who = ",".join(sorted(u.get("user", "?") for u in o.get("effectiveUsers") or [])) or "-"
+        rows[(ip, drv, who)] += 1
+    unauth = sum(n for (ip, d, w), n in rows.items() if w == "-")
+    total = sum(rows.values())
+    print(f"connections: {total} ({total - unauth} authenticated, {unauth} not)")
+    for (ip, drv, who), n in sorted(rows.items(), key=lambda kv: (kv[0][2] != "-", kv[0])):
+        print(f"  {n:4d}  {ip:<18} {drv:<28} {who if who != '-' else 'UNAUTHENTICATED'}")
+    return 0 if (unauth == 0 and enf) else 1
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="fw db auth", description=__doc__)
+    p.add_argument("--mongo", default=os.environ.get("FW_MONGODB_URL") or "mongodb://localhost:27017")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    cu = sub.add_parser("create-users", help="create fw_admin and fw_app (or --rotate their passwords)")
+    cu.add_argument("--rotate", action="store_true")
+    pu = sub.add_parser("push", help="merge the fw_app credentials into each host's fleet-secrets.env")
+    pu.add_argument("hosts", nargs="+", help="ssh targets")
+    pu.add_argument("--admin", action="store_true", help="also push the administrator file (database host only)")
+    sub.add_parser("status", help="users, enforcement, and which connections are unauthenticated")
+    a = p.parse_args()
+    return {"create-users": cmd_create_users, "push": cmd_push, "status": cmd_status}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -44,7 +44,9 @@ def _db(url: str):
     import pymongo
 
     name = os.environ.get("FW_MONGODB_DATABASE") or "facetwork"
-    return pymongo.MongoClient(url, serverSelectionTimeoutMS=5000)[name]
+    from facetwork.mongo_auth import with_credentials
+
+    return pymongo.MongoClient(with_credentials(url), serverSelectionTimeoutMS=5000)[name]
 
 
 def _store(url: str):

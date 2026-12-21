@@ -100,7 +100,7 @@ class SourceLoader:
         from .config import load_config
 
         cfg = config if config is not None else load_config()
-        client: Any = MongoClient(cfg.mongodb.url)
+        client: Any = MongoClient(cfg.mongodb.connection_string())
         db = client[cfg.mongodb.database]
 
         # Query flows collection by UUID

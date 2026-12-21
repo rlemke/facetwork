@@ -87,7 +87,7 @@ if "--mongo" in args:
         raise SystemExit(2)
     url = args[i + 1]
 dbname = os.environ.get("FW_MONGODB_DATABASE") or "facetwork"
-db = pymongo.MongoClient(url, serverSelectionTimeoutMS=5000)[dbname]
+db = pymongo.MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(url), serverSelectionTimeoutMS=5000)[dbname]
 
 # ⚠️ An unreachable Mongo is COULD-NOT-VERIFY (2), never "there are dead
 # letters" (1). Without this the command died with a raw traceback and exited

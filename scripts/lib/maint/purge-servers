@@ -27,7 +27,7 @@ env FW_PURGE_APPLY="$APPLY" FW_MONGO_URL="$MONGO_URL" FW_MONGO_DB="$DB" "$PYTHON
 import os
 from pymongo import MongoClient
 apply = os.environ["FW_PURGE_APPLY"] == "1"
-db = MongoClient(os.environ["FW_MONGO_URL"], serverSelectionTimeoutMS=5000)[os.environ["FW_MONGO_DB"]]
+db = MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(os.environ["FW_MONGO_URL"]), serverSelectionTimeoutMS=5000)[os.environ["FW_MONGO_DB"]]
 q = {"state": "shutdown"}
 n = db.servers.count_documents(q)
 if not apply:

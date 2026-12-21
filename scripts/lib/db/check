@@ -48,7 +48,7 @@ check_mongodb() {
     local out
     if out=$("$py" -c "
 from pymongo import MongoClient
-c = MongoClient('$url', serverSelectionTimeoutMS=3000)
+c = MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials('$url'), serverSelectionTimeoutMS=3000)
 info = c.server_info()
 print(info.get('version', '?'))
 " 2>&1); then
@@ -66,7 +66,7 @@ check_write_concern() {
 import os
 from pymongo import MongoClient
 from facetwork.runtime.mongo_store.write_concern import assess_write_concern
-c = MongoClient(os.environ['FW_CHECK_URL'], serverSelectionTimeoutMS=3000)
+c = MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(os.environ['FW_CHECK_URL']), serverSelectionTimeoutMS=3000)
 r = assess_write_concern(c[os.environ.get('FW_MONGODB_DATABASE', 'facetwork')])
 print(r.verdict, '|', r.topology + ': ' + r.detail)
 " 2>&1) || { _report FAIL "Write concern" "could not assess — $(echo "$out" | tail -1)"; return; }

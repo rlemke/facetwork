@@ -113,7 +113,7 @@ import _fleet_lib
 groups = []
 try:
     from pymongo import MongoClient
-    cfg = MongoClient(sys.argv[1], serverSelectionTimeoutMS=4000)[
+    cfg = MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(sys.argv[1]), serverSelectionTimeoutMS=4000)[
         os.environ.get("FW_MONGODB_DATABASE", "facetwork")].fleet_config.find_one({"_id": "default"}) or {}
     groups = ((cfg.get("roles") or {}).get(sys.argv[2]) or {}).get("server_groups") or []
 except Exception:

@@ -55,7 +55,7 @@ def main() -> int:
 
     import pymongo
     url = a.mongo or os.environ.get("FW_MONGODB_URL") or _fleet_lib.resolve_mongo(None, log=lambda m: None)
-    db = pymongo.MongoClient(url, serverSelectionTimeoutMS=8000).get_database(
+    db = pymongo.MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(url), serverSelectionTimeoutMS=8000).get_database(
         os.environ.get("FW_MONGODB_DATABASE") or "facetwork")
 
     keys = sorted(d["_id"] for d in db.fleet_agents.find({}, {"_id": 1}))

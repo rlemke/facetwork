@@ -182,7 +182,7 @@ try:                                  # union over the sets file; a missing or
 except Exception:
     pass
 try:
-    db = pymongo.MongoClient(url, serverSelectionTimeoutMS=8000).get_database(
+    db = pymongo.MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(url), serverSelectionTimeoutMS=8000).get_database(
         os.environ.get("FW_MONGODB_DATABASE") or "facetwork")
     # The field is NESTED (`workflow.name`), not a flat `workflow_name` — a
     # flat query matches nothing and the guard silently never fires, which is

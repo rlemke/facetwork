@@ -146,7 +146,7 @@ def _db(mongo):
     across polls so the daemon doesn't leak a client every cycle)."""
     if _client_cache["client"] is None or _client_cache["url"] != mongo:
         _close_client()
-        _client_cache.update(url=mongo, client=MongoClient(mongo, **_CLIENT_KW))
+        _client_cache.update(url=mongo, client=MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(mongo), **_CLIENT_KW))
     return _client_cache["client"][DB]
 
 
@@ -564,8 +564,11 @@ def _apply(cfg, mongo, data_dir, replicas_override, recreate, dry_run=False):
             "and wrong for containers."
         )
 
+    # The credentials (if this host has them, from fleet-secrets.env) go into the
+    # URL the CONTAINERS get: a runner cannot read the host's secrets file, and
+    # every client inside it (Python, the Java/Go/TS agents) reads the URL.
     env = {
-        "FW_MONGODB_URL": mongo,
+        "FW_MONGODB_URL": __import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(mongo),
         "FW_MONGODB_DATABASE": DB,
         "FW_S3_ENDPOINT": endpoint,
         "FW_S3_BUCKET": minio.get("bucket", "afl-cache"),

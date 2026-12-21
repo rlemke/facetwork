@@ -50,7 +50,7 @@ DB = os.environ.get("FW_MONGODB_DATABASE", "facetwork")
 
 def _db(a):
     url = _fleet_lib.resolve_mongo(a.mongo, log=lambda m: None)
-    return MongoClient(url, serverSelectionTimeoutMS=5000)[DB]
+    return MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(url), serverSelectionTimeoutMS=5000)[DB]
 
 
 def cmd_add(a) -> int:

@@ -198,7 +198,19 @@ run)
 
     echo "  source:  $MONGO_HOST (container $CONTAINER, $MONGO_WHERE)"
     # mongodump INSIDE the container: no host tooling, version always matches.
-    if ! _mongo_sh "docker exec $CONTAINER mongodump --archive --gzip --quiet" > "$LOCAL" 2>"$TMP/err"; then
+    # With authentication on, it logs in as the administrator from this host's
+    # chmod-600 ~/.facetwork/mongo-admin.env (fw db auth). The password goes to
+    # mongodump through a --config file fed on stdin, never on a command line,
+    # where every user of the database host could read it in `ps`.
+    _ADM="$HOME/.facetwork/mongo-admin.env"
+    [ -f "$_ADM" ] && . "$_ADM"
+    if [ -n "${FW_MONGODB_ADMIN_USERNAME:-}" ] && [ -n "${FW_MONGODB_ADMIN_PASSWORD:-}" ]; then
+        _DUMP="docker exec -i $CONTAINER sh -c 'umask 077; f=\$(mktemp); cat > \$f; mongodump --config \$f --username $FW_MONGODB_ADMIN_USERNAME --authenticationDatabase admin --archive --gzip --quiet; rc=\$?; rm -f \$f; exit \$rc'"
+        echo "  auth:    as $FW_MONGODB_ADMIN_USERNAME"
+    else
+        _DUMP="docker exec $CONTAINER mongodump --archive --gzip --quiet"
+    fi
+    if ! printf 'password: %s\n' "${FW_MONGODB_ADMIN_PASSWORD:-}" | _mongo_sh "$_DUMP" > "$LOCAL" 2>"$TMP/err"; then
         echo "backup-mongo: mongodump failed: $(tail -2 "$TMP/err" | tr '\n' ' ')" >&2
         exit 1
     fi

@@ -50,7 +50,7 @@ try:
         ip = catalog.resolve_ip(infra) if infra else None
     url = os.environ.get("FW_MONGODB_URL") or (f"mongodb://{ip}:27017" if ip
                                                else "mongodb://afl-mongodb:27017")
-    db = pymongo.MongoClient(url, serverSelectionTimeoutMS=6000)["facetwork"]
+    db = pymongo.MongoClient(__import__('facetwork.mongo_auth', fromlist=['with_credentials']).with_credentials(url), serverSelectionTimeoutMS=6000)["facetwork"]
     now = int(time.time() * 1000)
     host = socket.gethostname().split(".")[0].lower()
     recs = [s for s in db.servers.find({"ping_time": {"$gt": now - 180_000}})

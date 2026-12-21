@@ -221,7 +221,9 @@ class BaseMixin:
                 raise ImportError(
                     "pymongo is required for MongoStore. Install it with: pip install pymongo"
                 )
-            self._client = MongoClient(connection_string)
+            from facetwork.mongo_auth import with_credentials
+
+            self._client = MongoClient(with_credentials(connection_string))
 
         self._db: Database = self._client[database_name]
 

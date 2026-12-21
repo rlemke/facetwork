@@ -47,9 +47,11 @@ def make_store(database: str = "") -> PersistenceAPI:
     db_name = database or os.environ.get("FW_MONGODB_DATABASE", "facetwork")
 
     if mongodb_url:
+        from facetwork.mongo_auth import redact
+
         from .mongo_store import MongoStore
 
-        print(f"Using MongoDB: {mongodb_url}/{db_name}")
+        print(f"Using MongoDB: {redact(mongodb_url)}/{db_name}")
         return MongoStore(connection_string=mongodb_url, database_name=db_name)
 
     print("Using in-memory store (set FW_MONGODB_URL for MongoDB)")

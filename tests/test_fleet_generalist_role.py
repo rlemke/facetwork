@@ -202,7 +202,7 @@ def test_guard_is_in_the_env_builder_not_discovery():
     """
     src = (REPO / "scripts/lib/fleet/agent").read_text()
     i = src.index("refusing to configure runners with")
-    j = src.index('"FW_MONGODB_URL": mongo,')
+    j = src.index('"FW_MONGODB_URL": __import__(')
     assert i < j, "guard must run before the env dict is built"
     assert "--mongo mongodb://afl-mongodb:27017" in src, "message must name the fix"
 
