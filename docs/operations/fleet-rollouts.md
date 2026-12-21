@@ -514,6 +514,16 @@ recovery with dead-lettering.
    more than a budgeted number at once. Here a rollout that recreates all replicas
    at once *can* interrupt every in-flight task simultaneously unless you
    `drain-runners` first; there is no PDB-equivalent and no mid-task checkpoint.
+   *Narrowed 2026-12-21:* two pieces now exist.
+   - A superseded execution cannot complete its step: completion is gated on a
+     per-claim `attempt` counter.
+   - A re-run of an interrupted step replays the model and tool calls it had
+     already made, from the per-call journal, instead of paying for them again
+     ([execution-semantics.md](../reference/execution-semantics.md) §1.2,
+     §4.1).
+
+   Neither of these is a general checkpoint. Work between journaled calls is
+   redone, and a call that was in flight when the runner died is made again.
 
 6. **Observability & SLO gating.** Production rollouts are gated on dashboards,
    distributed tracing, and SLO burn-rate alerts, often auto-pausing a roll on
@@ -529,7 +539,7 @@ at-least-once recovery with dead-lettering. Where it diverges from an Apple- or
 Microsoft-grade pipeline is the **safety envelope around the roll**: no
 readiness-gated progression, no canary/blue-green, no automated metric-based
 rollback, no GitOps audit trail or image signing, and reaper-based (reactive,
-re-from-scratch) recovery instead of budgeted disruption + checkpointed handoff.
+re-from-scratch, apart from journaled calls) recovery instead of budgeted disruption + checkpointed handoff.
 For a homogeneous pool of **idempotent** batch workers — which is exactly what
 this is — those simplifications are reasonable; the gaps matter most if the
 handlers become non-idempotent or the work becomes latency-sensitive request

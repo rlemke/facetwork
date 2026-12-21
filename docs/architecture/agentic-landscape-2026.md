@@ -5,6 +5,20 @@ date. Where a claim is a vendor announcement, a preview, or a figure from a sing
 worked example, the text says so. Sources reached only through secondary write-ups
 are marked as such. Statements about Facetwork cite its own documents.*
 
+*Status updated 2026-12-21.* Since this note was written, five of the gaps in
+§4 have been closed or narrowed by features built from §5:
+- durable human approval (item 2, 2026-12-08);
+- per-run cost and budgets (item 9, 2026-12-09);
+- the catalog lifecycle, meaning drift re-validation, the serve check and
+  semantic match (item 8, 2026-12-15 to 12-20);
+- the free arm of the composition evaluation (item 7, 2026-12-19);
+- per-call journaling (item 3, 2026-12-20).
+
+Items 11, 12 and 14 are built as well. Items 1, 4, 5 and 6 (MCP 2026-07-28,
+OpenTelemetry, control-plane authentication, taint) are untouched, and are now
+the gaps that matter. The external survey in §2 has not been redone; it
+describes the field as of 2026-10-31.
+
 ## 1. Summary
 
 Over the last twelve months the agent ecosystem has moved toward ideas Facetwork
@@ -23,9 +37,11 @@ plan" rather than "let the model drive every step". Its gaps are in the
 - its control plane is unauthenticated;
 - the LLM loop inside an agent handler was not journaled per call (built
   2026-12-20, §5 item 3);
-- human approval lives in the chat transcript, not in the runtime;
+- human approval lived in the chat transcript, not in the runtime (built
+  2026-12-08 as `fw.human.Approve`, §5 item 2);
 - it has no evaluation harness for its central claim, that composing from a
-  catalog beats generating.
+  catalog beats generating (the free arm, which scores match verdicts, was built
+  2026-12-19; the paid authoring arms were not; §5 item 7).
 
 The ranked features in §5 close those gaps in order of risk. Three more, from the
 workflow-language papers in §2.7, address gaps in FFL itself: steps that must run
@@ -559,6 +575,24 @@ than merely faster.
 9. **Cooperative cancellation and long-handler discipline**
    (`ctx.raise_if_cancelled()`, heartbeats). These match what Temporal-style
    runtimes require of activities.
+10. **A human wait is a durable step** (*added 2026-12-21*). `fw.human.Approve`
+    is a pending task that no runner claims. It survives restarts, rollouts and
+    `fw mode` switches, and is decided on the dashboard or with
+    `fw ffl approve`. The decision is fenced: one conditional update wins. This
+    is the primitive that ADK, LangGraph and Temporal each have (§2.3).
+11. **Paid calls are bounded and not paid twice** (*added 2026-12-21*).
+    `with Budget(usd = N)` holds a run at its ceiling instead of failing it, and
+    the per-call journal replays a lost step's model and tool calls instead of
+    making them again (execution-semantics.md §4.1). Together they are this
+    runtime's form of Temporal's recorded activity results and DBOS's step
+    checkpoints. The difference: they cover only calls routed through
+    `ctx.create_message` / `ctx.journaled`, not arbitrary code.
+12. **Stored workflows are re-checked against today's library** (*added
+    2026-12-21*). `fw ffl catalog check` marks a revision `stale` when a
+    declaration it reaches no longer compiles. A stale revision is never matched
+    as reuse and is refused by an unattended run. The serve check asks whether a
+    live runner can actually run what the workflow reaches. This is the drift
+    defence that SKILL.nb argues reusable agent workflows need (§2.4).
 
 ## 4. Where Facetwork is behind
 
@@ -577,18 +611,25 @@ than merely faster.
    - The step log is rich but private to the dashboard.
 3. **The control plane is unauthenticated** (same document, §3.1). That gap
    grows when LLM-authored workflows can reach it.
-4. **Agent loops inside handlers are not durable per call.**
+4. **Agent loops inside handlers are not durable per call.** *Closed
+   2026-12-20 for `LLMHandler` and for handlers that use `ctx.create_message`
+   (§5 item 3). `ClaudeAgentRunner` is still not journaled: it runs a whole
+   workflow in one process, so there is no second execution to replay into.
+   Streaming is still "Not started" in `LLMHandler`; a handler can journal
+   its own streamed calls with `ctx.journaled`, as `fwh_airisk` does.*
    - `ClaudeAgentRunner`/`LLMHandler` run a multi-turn tool loop inside one task
      ([llm-integration.md](../guides/llm-integration.md) §2.7).
    - A reclaim replays the whole loop and pays again.
    - Streaming is "Not started".
-5. **Human approval is conversational, not durable.** Gates A and B happen in the
+5. **Human approval is conversational, not durable.** *Closed 2026-12-08 (§5
+   item 2), except the MCP side: MCP can list approvals but not decide them.* Gates A and B happen in the
    Claude session, so if the session ends the approval state is lost. ADK, LangGraph
    and Temporal all treat a human wait as a first-class durable step.
 6. **The central claim is unmeasured.** The composition paper is still a SEED. Its
    controlled ablation (§4) has not been run
    ([paper-llm-composition.md](../thesis/paper-llm-composition.md)).
 7. **Catalog search is keyword-ranked, and nothing re-validates old revisions.**
+   *Closed 2026-12-15 to 12-20 (§5 item 8).*
    - The catalog's "What's not here yet" lists semantic search.
    - Nothing re-checks a stored revision when the library under it changes. This
      is the drift SKILL.nb targets.
@@ -612,7 +653,11 @@ Sizes: S ≈ days, M ≈ 1–3 weeks, L ≈ a month or more.
   session. Sampling and the legacy transport are on a 12-month deprecation clock,
   and the SDK major version will move past the `<2` pin.
 
-**2. Durable human approval as a runtime step. (S–M)**
+**2. Durable human approval as a runtime step. (S–M)** *Built 2026-12-08:
+[ffl-human-approval.md](ffl-human-approval.md). Decided on `/v3/approvals` or with
+`fw ffl approve`/`reject`, never by a form value. MCP can only list approvals
+(`fw_list_approvals`), not decide them; elicitation is not built, and neither is
+a policy that makes an `external` facet require an approval (item 5).*
 - *What:* A built-in `fw.human.Approve(subject, payload) => (approved, by,
   comment)` facet. It parks like a D3 delegation and appears in a dashboard inbox.
   It can also be answered through MCP elicitation. Gates A and B become catalog
@@ -684,6 +729,10 @@ request ID: Anthropic's API has no idempotency key. See execution-semantics.md
 `fw_catalog_match` verdicts (`fw ffl catalog eval-match`). First result: 96% of
 literal requests but 3% of paraphrases get the right decision; see
 [catalog-match-eval.md](catalog-match-eval.md). The paid authoring arms are not built.
+Since then: word matching, summaries backfilled from doc comments and optional
+local semantic similarity took paraphrase top-1 from 3% to **77%**, with **0**
+false reuse throughout. Similarity alone gave 2 false reuses, so it never decides
+on its own.
 - *What:* Run the ablation from the composition paper: the same NL requests,
   authored (a) with `fw_capabilities` plus the catalog, (b) with the library but
   no catalog, and (c) as free Python. Measure validity, success, tokens and
@@ -697,7 +746,13 @@ literal requests but 3% of paraphrases get the right decision; see
   signal when a library or catalog change makes composition worse.
 
 **8. Catalog lifecycle: drift re-validation and semantic match. (S–M)**
-*Drift half designed 2026-12-15: [catalog-drift-revalidation.md](catalog-drift-revalidation.md) (148 of 181 published revisions fail today's compiler; about 21 actually reach a failing declaration).*
+*Built 2026-12-15 to 12-20.* Drift: [catalog-drift-revalidation.md](catalog-drift-revalidation.md)
+(`fw ffl catalog check`, `retire`/`ack`, and a `fw svc selfcheck` leg). The serve
+check found 62 of 167 published workflows unservable. Semantic match:
+[catalog-match-eval.md](catalog-match-eval.md) (a local fastembed model, so
+requests never leave the machine). Re-validation runs on request and as a leg of
+`fw svc selfcheck`, whose timer runs it every 6 h by default; it has no job of
+its own.
 - *What:* A scheduled job re-compiles every published catalog revision against
   the current library and current handler registrations, and marks it `stale`
   with the rule ID that failed. Add embedding similarity to `CatalogService.match`

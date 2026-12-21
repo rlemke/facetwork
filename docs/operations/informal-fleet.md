@@ -89,7 +89,12 @@ Be honest about the ceiling. This is a deliberately simple, config-driven fleet
 production orchestration platform, and deploying it as one would hurt. It lacks,
 by design:
 
-- per-host **autoscaling** and **capacity-/locality-aware scheduling**;
+- per-host **autoscaling** and a **global scheduler**. Placement is a local,
+  greedy decision at claim time. Since 2026-10 it counts the memory that is free
+  and the CPUs already booked on a host, it can prefer fast hosts
+  (`Placement(prefer = "fast")`), and it pins steps that share local files to
+  one scratch volume (`Colocate`). There is still no bin-packing across hosts,
+  no preemption, no priorities and no gang scheduling;
 - **health-gated / canary / staged rollouts** with automatic rollback on error
   budgets (a `fleet set --image` is a blunt fleet-wide recreate);
 - **multi-tenancy / isolation / quotas**, RBAC, audited change control;
