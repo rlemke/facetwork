@@ -49,6 +49,12 @@ _SCHEME = re.compile(r"^(mongodb(?:\+srv)?://)(.*)$", re.IGNORECASE)
 _FILE_KEYS = ("FW_MONGODB_USERNAME", "FW_MONGODB_PASSWORD", "FW_MONGODB_AUTH_SOURCE")
 
 
+def _default_secrets_path() -> str:
+    """This host's secrets file. A function so tests can point it away from the
+    real one even when they clear the whole environment."""
+    return os.path.expanduser("~/.facetwork/fleet-secrets.env")
+
+
 def _secrets_file_values() -> dict[str, str]:
     """The Mongo keys from this host's secrets file (``FW_SECRETS_FILE`` overrides).
 
@@ -56,7 +62,7 @@ def _secrets_file_values() -> dict[str, str]:
     the file, and it should not need wiring of its own to reach the database.
     Only the three Mongo keys are read; everything else in the file is ignored.
     """
-    path = os.environ.get("FW_SECRETS_FILE") or os.path.expanduser("~/.facetwork/fleet-secrets.env")
+    path = os.environ.get("FW_SECRETS_FILE") or _default_secrets_path()
     out: dict[str, str] = {}
     try:
         with open(path, encoding="utf-8") as fh:
@@ -75,13 +81,19 @@ def _secrets_file_values() -> dict[str, str]:
 def credentials_from_env(env: dict[str, str] | None = None) -> tuple[str, str, str] | None:
     """``(username, password, auth_source)`` from the environment, or None if unset.
 
-    With no ``env`` given, the process environment is used and, when it holds
-    no credentials, this host's secrets file.
+    With no ``env`` given, this host's secrets file wins over the process
+    environment, and the environment is used only when the file has none. The
+    file is re-read on every call because it is the one place a rotation lands:
+    a long-running process that sourced it at start (the fleet-agent wrapper
+    does) holds a stale copy in its environment. Measured 2026-12-21: after a
+    rotation, one host's agent kept handing its 9 runners the retired user from
+    its environment while every other host read the new one from the file. To
+    override deliberately, put the user in the URL.
     """
     e: dict[str, str] | os._Environ[str] = os.environ if env is None else env
-    if env is None and not e.get("FW_MONGODB_PASSWORD"):
+    if env is None:
         fv = _secrets_file_values()
-        if fv.get("FW_MONGODB_PASSWORD"):
+        if fv.get("FW_MONGODB_USERNAME") and fv.get("FW_MONGODB_PASSWORD"):
             e = {**os.environ, **fv}
     user = (e.get("FW_MONGODB_USERNAME") or "").strip()
     pw = e.get("FW_MONGODB_PASSWORD") or ""

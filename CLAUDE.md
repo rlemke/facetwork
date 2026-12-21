@@ -80,7 +80,7 @@ Notes for working with `fw`:
   Two users (`fw_app`: readWriteAnyDatabase + clusterMonitor; `fw_admin`: root);
   credentials live ONLY in each host's chmod-600 `~/.facetwork/fleet-secrets.env`
   (`mongo-admin.env` for the admin) and are added at connect time by
-  `facetwork.mongo_auth.with_credentials` (env first, then that file), so URLs,
+  `facetwork.mongo_auth.with_credentials` (that file, re-read per connect, wins over the env: a process that sourced it holds a stale copy after a rotation), so URLs,
   `.env.fleet`, the catalog and logs stay credential-free. The fleet agent hands
   containers the credentialed URL, so runners and the polyglot agents need no
   change. Loopback URLs get no credentials (a local database lacks the users).

@@ -112,9 +112,12 @@ def test_the_secrets_file_is_read_when_the_environment_has_none(monkeypatch, tmp
     )
     monkeypatch.setenv("FW_SECRETS_FILE", str(f))
     assert cfe() == ("fw_app", "ab12", "admin")
-    monkeypatch.setenv("FW_MONGODB_USERNAME", "env")
-    monkeypatch.setenv("FW_MONGODB_PASSWORD", "wins")
-    assert cfe() == ("env", "wins", "admin")
+    # the file wins: an environment copy goes stale when the file is rotated
+    monkeypatch.setenv("FW_MONGODB_USERNAME", "stale")
+    monkeypatch.setenv("FW_MONGODB_PASSWORD", "copy")
+    assert cfe() == ("fw_app", "ab12", "admin")
+    monkeypatch.setenv("FW_SECRETS_FILE", str(tmp_path / "none.env"))
+    assert cfe() == ("stale", "copy", "admin")  # no file: the environment
     assert cfe({}) is None  # an explicit env never falls back to the file
 
 

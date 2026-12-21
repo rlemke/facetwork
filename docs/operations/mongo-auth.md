@@ -27,9 +27,11 @@ the design it relies on.
 * **URLs stay credential-free.** Discovery, `.env.fleet`, the server catalog
   and every log line keep `mongodb://host:27017`.
   `facetwork.mongo_auth.with_credentials` adds the credentials when a client
-  connects. It reads the environment first, then this host's secrets file, so a
-  process started by launchd, cron, an IDE or an MCP client needs no wiring of
-  its own. The one place a URL carries the credentials is where it is handed to
+  connects. It re-reads this host's secrets file on every connect and falls back
+  to the environment only when the file has none, so a process started by
+  launchd, cron, an IDE or an MCP client needs no wiring of its own, and a
+  long-running process that sourced the file at start cannot keep a rotated
+  password (that happened on the first rotation). The one place a URL carries the credentials is where it is handed to
   a process that cannot read the host's file: the fleet agent puts the
   credentialed URL into each runner container's `FW_MONGODB_URL`. That covers
   the Python runners and the Java, Go, Scala and TypeScript agents, with no code
