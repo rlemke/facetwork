@@ -4,7 +4,7 @@
       "command": "${FW_PYTHON:-.venv/bin/python}",
       "args": ["-m", "facetwork.mcp", "--log-level", "WARNING"],
       "env": {
-        "FW_MONGODB_URL": "mongodb://localhost:27017",
+        "FW_MONGODB_URL": "${FW_MONGODB_URL:-mongodb://localhost:27017}",
         "FW_POSTGIS_URL": "postgresql://afl:afl@localhost:5432/afl_gis"
       }
     }
