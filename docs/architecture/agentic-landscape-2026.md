@@ -21,7 +21,8 @@ plan" rather than "let the model drive every step". Its gaps are in the
   Tasks, HTTP transport, or authorization;
 - it emits no OpenTelemetry;
 - its control plane is unauthenticated;
-- the LLM loop inside an agent handler is not journaled per call;
+- the LLM loop inside an agent handler was not journaled per call (built
+  2026-12-20, §5 item 3);
 - human approval lives in the chat transcript, not in the runtime;
 - it has no evaluation harness for its central claim, that composing from a
   catalog beats generating.
@@ -623,7 +624,11 @@ Sizes: S ≈ days, M ≈ 1–3 weeks, L ≈ a month or more.
 - *Risk of not doing it:* Approvals are lost when a session ends, and there is no
   audit trail of who approved what. That is the first question for any team use.
 
-**3. Per-call journaling for LLM and agent facets. (M)**
+**3. Per-call journaling for LLM and agent facets. (M)** *Built 2026-12-20:
+`facetwork/runtime/journal.py`, `ctx.create_message` / `ctx.journaled`, used by
+`LLMHandler`; keyed by `(step_id, seq, request_hash)` in `call_journal`. No
+request ID: Anthropic's API has no idempotency key. See execution-semantics.md
+§4.1.*
 - *What:* Inside `LLMHandler`/`ClaudeAgentRunner`, record each model call and
   tool call to the step log or object store, keyed by `(step_id, turn)`. A
   reclaimed task then replays recorded turns instead of re-calling the API.

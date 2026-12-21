@@ -49,6 +49,7 @@ from ..entities import (
 )
 from ..errors import PermanentError
 from ..evaluator import Evaluator, ExecutionStatus
+from ..journal import abandon_journal, make_call_journal
 from ..persistence import PersistenceAPI
 from ..states import StepState
 from ..step import StepDefinition
@@ -723,6 +724,15 @@ class RunnerService(BaseRunner):
                     facet_name=task.name,
                     step_log=_step_log_callback,
                 ),
+                # Per-call journal (journal.py), as RegistryRunner and AgentPoller do.
+                "_journal": make_call_journal(
+                    self._persistence,
+                    step_id=task.step_id,
+                    attempt=getattr(task, "attempt", 0) or 0,
+                    workflow_id=task.workflow_id,
+                    facet_name=task.name,
+                    step_log=_step_log_callback,
+                ),
                 "_task_uuid": task.uuid,
                 # Step/workflow identity. RegistryRunner and AgentPoller have
                 # always injected these; this builder did not, so a handler that
@@ -1127,6 +1137,7 @@ class RunnerService(BaseRunner):
         4. Mark task as COMPLETED (or FAILED on error)
         5. Update handled stats
         """
+        payload: dict = {}
         try:
             # Log task claimed with server identity
             self._emit_step_log(
@@ -1340,6 +1351,7 @@ class RunnerService(BaseRunner):
                 )
 
         except PermanentError as exc:
+            abandon_journal(payload)
             # Deterministic failure: retrying would re-run the same doomed work
             # to reach the same answer. Dead-letter now, but still fail the step
             # so catch blocks and error propagation run as they would at the end
@@ -1371,6 +1383,7 @@ class RunnerService(BaseRunner):
             self._finish_runner_if_root_terminal(task.workflow_id)
 
         except Exception as exc:
+            abandon_journal(payload)
             # Preserve the original error message across retry attempts —
             # the helper is told not to clear it on the retry branch.
             task.error = {"message": str(exc)}

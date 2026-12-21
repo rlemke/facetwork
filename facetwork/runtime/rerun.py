@@ -31,10 +31,13 @@ and changes nothing the run reports.
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
 
 from .mixin_alias import is_mixin_sub_step as _is_mixin_sub_step
+
+logger = logging.getLogger(__name__)
 
 
 class StepNotFound(LookupError):
@@ -403,6 +406,20 @@ def rerun_step(store: Any, step_id: str, force: bool = False) -> dict[str, Any]:
         if parent is not None:
             parent.attributes.returns = {}
             store.save_step(parent)
+
+    # A re-run asks for a FRESH answer: drop the recorded model and tool calls
+    # of the target and of every downstream step (journal.py), or the re-run
+    # would replay exactly what it is being re-run to replace.
+    try:
+        store.delete_call_journal([step_id, *downstream_step_ids])
+    except Exception as exc:  # noqa: BLE001 - a journal outage must not block a re-run
+        logger.warning(
+            "re-run of step %s (%s): could not clear its call journal, so it may "
+            "replay recorded answers: %s",
+            step_id,
+            step.facet_name,
+            exc,
+        )
 
     # Reset associated task
     task = store.get_task_for_step(step_id)

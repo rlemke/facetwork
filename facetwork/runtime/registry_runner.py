@@ -69,6 +69,7 @@ from .entities import (
 )
 from .errors import PermanentError
 from .evaluator import Evaluator, ExecutionResult, ExecutionStatus
+from .journal import abandon_journal, make_call_journal
 from .persistence import PersistenceAPI
 from .placement import record_timing
 from .runner_config import BaseRunnerConfig
@@ -922,6 +923,7 @@ class RegistryRunner(BaseRunner):
         RegistryDispatcher. On success, continues the step and
         resumes the workflow; on failure, fails the step.
         """
+        payload: dict = {}
         try:
             payload = dict(task.data or {})  # shallow copy to avoid mutating task.data
 
@@ -1074,6 +1076,17 @@ class RegistryRunner(BaseRunner):
                 runner_id=task.runner_id,
                 workflow_id=task.workflow_id,
                 step_id=task.step_id,
+                facet_name=task.name,
+                step_log=_step_log_callback,
+            )
+
+            # Per-call journal (journal.py): a later execution of this step
+            # replays the model and tool calls this one records.
+            payload["_journal"] = make_call_journal(
+                self._persistence,
+                step_id=task.step_id,
+                attempt=getattr(task, "attempt", 0) or 0,
+                workflow_id=task.workflow_id,
                 facet_name=task.name,
                 step_log=_step_log_callback,
             )
@@ -1333,6 +1346,8 @@ class RegistryRunner(BaseRunner):
             )
 
         except PermanentError as exc:
+            # A failure after the handler received its answers: drop them (journal.py).
+            abandon_journal(payload)
             # The handler has declared this failure deterministic: retrying would
             # re-run the same doomed work five times to reach the same answer.
             # Dead-letter now, but still fail the step so catch blocks and error
@@ -1377,6 +1392,7 @@ class RegistryRunner(BaseRunner):
             # this runner from claiming the facet for the good ones.
 
         except Exception as exc:
+            abandon_journal(payload)
             # A handler EXECUTION error. Retry transient failures (connection
             # resets, throttling, a restarted DB) with backoff; only fail the
             # step for good — and run catch/error-propagation — once retries are

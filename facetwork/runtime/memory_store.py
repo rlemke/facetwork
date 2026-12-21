@@ -60,6 +60,7 @@ class MemoryStore(PersistenceAPI):
         # New stores for extended entities
         self._runners: dict[str, RunnerDefinition] = {}
         self._run_costs: dict[str, dict] = {}
+        self._call_journal: dict[tuple[str, int, str], dict] = {}
         self._tasks: dict[str, TaskDefinition] = {}
         self._logs: list[LogDefinition] = []
         self._servers: dict[str, ServerDefinition] = {}
@@ -663,6 +664,36 @@ class MemoryStore(PersistenceAPI):
                 doc["held_at_usd"] = float(held_at_usd)
             if budget_usd is not None:
                 doc["budget_usd"] = float(budget_usd)
+
+    # Per-call journal — mirrors mongo_store/journal.py.
+
+    def get_call_journal(self, step_id: str, seq: int, request_hash: str) -> dict | None:
+        doc = self._call_journal.get((step_id, int(seq), request_hash))
+        return dict(doc) if doc else None
+
+    def put_call_journal(self, entry: dict) -> dict | None:
+        key = (entry["step_id"], int(entry["seq"]), entry["request_hash"])
+        with self._claim_lock:
+            existing = self._call_journal.get(key)
+            if existing is not None:
+                return dict(existing)
+            self._call_journal[key] = dict(entry)
+            return dict(entry)
+
+    def delete_call_journal(
+        self, step_ids: Sequence[str], *, max_attempt: int | None = None
+    ) -> int:
+        ids = set(step_ids)
+        with self._claim_lock:
+            doomed = [
+                k
+                for k, v in self._call_journal.items()
+                if k[0] in ids
+                and (max_attempt is None or int(v.get("attempt") or 0) <= max_attempt)
+            ]
+            for k in doomed:
+                del self._call_journal[k]
+        return len(doomed)
 
     def set_run_tasks_held(self, runner_id: str, held: bool) -> int:
         from .cost import is_holdable

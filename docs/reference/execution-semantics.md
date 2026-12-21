@@ -135,7 +135,7 @@ actions, but they land on the same handler with the same guarantees.
 | Atomicity across MongoDB and the object store | A task can complete in Mongo after its data write, or die between them. Write data first, then record completion; treat a recorded completion as the only source of truth. |
 | Ordering between steps that share only storage | Use `after`. |
 | That a task will ever be claimed | A requirement no runner meets strands it silently. `fw maint unsatisfiable`. |
-| Cross-run reproducibility of an LLM or external API step | Record the model/version/parameters in the output if you need it. |
+| Cross-run reproducibility of an LLM or external API step | Record the model/version/parameters in the output if you need it. Within ONE step, a re-execution replays the calls it already made when they go through the per-call journal (§4.1). |
 
 ---
 
@@ -176,6 +176,46 @@ has to treat it as the worst case.
 ⚠️ **The cases that actually bite** are external API mutations, publishing,
 file promotion, database writes, long downloads, and paid LLM calls. A retry of
 any of these is a second charge, a second row, or a second published artifact.
+
+### 4.1 Paid and side-effecting calls inside a step: the per-call journal
+
+An agent step makes many calls: model turns, and the tools the model asks for.
+When its execution is lost (a runner dies, a rollout drains it, the execution
+timeout fires), the task is claimed again and the handler starts over. Without
+help, every model call is paid for again, every tool runs again, and the second
+conversation can end differently from the first.
+
+Make those calls through the journal (`facetwork/runtime/journal.py`) and a
+later execution of the same step gets the recorded answers back instead:
+
+```python
+ctx = HandlerContext.from_payload(payload)
+resp = ctx.create_message(client, model=MODEL, max_tokens=4096, messages=msgs)
+rows = ctx.journaled("tool", {"name": "search", "q": q}, lambda: search(q))
+```
+
+`LLMHandler` does both itself. The rules:
+
+| Situation | What the journal does |
+|---|---|
+| Same request at the same position as an earlier execution of this step | Returns the recorded answer; the call is not made and **not charged** (a step-log line says what was saved) |
+| A different request (the prompt changed, a tool returned something new) | Live call, recorded beside the old one. Replay never answers a question that was not asked |
+| The execution was lost (reclaim, drain, timeout) | Keeps everything for the next attempt |
+| The handler raised **after** receiving its answers | Discards them (attempts up to its own only), so a retry does not replay its way into the same failure |
+| A journaled call itself raised (an API error, a tool that failed) | Keeps the answers before it |
+| Two executions at once (a runner the reaper declared dead keeps going) | Both pay for a call they both miss, but the first one **recorded** wins and the other continues on that answer |
+| Re-run From Here | Clears the journal of every step it resets: that is how you ask for a fresh answer |
+
+Requests are matched by a SHA-256 of the whole request (for a model call, the
+full `messages.create` arguments, conversation included). Entries live in the
+`call_journal` collection and expire after 30 days; a response over 4 MB is not
+journaled. `FW_CALL_JOURNAL=0` turns it off on a runner.
+
+⚠️ What it does NOT do: it does not make a call exactly-once. A call in flight
+when the execution died was made and is made again, because nothing recorded
+its answer. And it covers only calls routed through it: a handler calling
+`client.messages.create` directly is still re-run in full. Anthropic's API has
+no idempotency key, so there is no server-side half to add.
 
 ---
 

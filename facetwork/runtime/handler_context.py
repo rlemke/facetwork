@@ -159,6 +159,8 @@ class HandlerContext:
     _set_stage_budget: Callable[[int, str], None] = field(default=_noop_stage_budget, repr=False)
     _fetch_step: Callable[[object], dict] = field(default=_noop_fetch_step, repr=False)
     _record_usage: Callable[..., dict] = field(default=_noop_record_usage, repr=False)
+    #: Per-call journal (journal.py); None outside a runner = calls are not journaled.
+    _journal: Any = field(default=None, repr=False)
     metadata: dict[str, Any] = field(default_factory=dict)
     cancellation: CancellationToken = field(default_factory=never_cancelled, repr=False)
 
@@ -242,6 +244,45 @@ class HandlerContext:
         """
         return self._record_usage(model, usage, batch=batch)
 
+    def journaled(self, kind: str, request: Any, call: Callable[[], Any], **kw: Any) -> Any:
+        """Make a call at most once per step: a re-run of this step replays its answer.
+
+        ``request`` is everything that determines the answer (JSON-able, or
+        an SDK object); ``call`` makes the call. When an earlier execution
+        of this step made the same request at the same position, its recorded
+        answer is returned and ``call`` is not run. Use it for tool calls and
+        any other paid or side-effecting call whose result is JSON-able::
+
+            rows = ctx.journaled("tool", {"name": "search", "q": q}, lambda: search(q))
+
+        A replayed answer comes back decoded from JSON (dicts readable as
+        attributes too). Outside a runner it just calls. See
+        :mod:`facetwork.runtime.journal`.
+        """
+        if self._journal is None:
+            return call()
+        return self._journal.call(kind, request, call, **kw)
+
+    def create_message(self, client: Any, **kwargs: Any) -> Any:
+        """``client.messages.create(**kwargs)``, journaled and charged to the run.
+
+        Use it instead of calling the client directly in an agent loop::
+
+            resp = ctx.create_message(client, model=MODEL, max_tokens=4096, messages=msgs)
+
+        A live call is charged to the run's cost ledger (no separate
+        ``record_usage``); a call replayed from the journal is not, because it
+        was not paid for. A replayed response is an ``anthropic.types.Message``
+        when the SDK is installed.
+        """
+        if self._journal is None:
+            resp = client.messages.create(**kwargs)
+            usage = getattr(resp, "usage", None)
+            if usage is not None:
+                self.record_usage(str(kwargs.get("model", "")), usage)
+            return resp
+        return self._journal.create_message(client, record_usage=self._record_usage, **kwargs)
+
     def fetch_step(self, ref: object) -> dict:
         """Fetch a referenced step's data by StepReference.
 
@@ -320,6 +361,7 @@ class HandlerContext:
             _set_stage_budget=payload.get("_set_stage_budget", _noop_stage_budget),
             _fetch_step=payload.get("_fetch_step", _noop_fetch_step),
             _record_usage=payload.get("_record_usage", _noop_record_usage),
+            _journal=payload.get("_journal"),
             metadata=payload.get("_handler_metadata", {}),
             cancellation=_token_from_payload(payload),
         )
@@ -339,6 +381,7 @@ class HandlerContext:
             "_set_stage_budget": self._set_stage_budget,
             "_fetch_step": self._fetch_step,
             "_record_usage": self._record_usage,
+            "_journal": self._journal,
             "_handler_metadata": self.metadata,
             "_cancellation_check": self.cancellation.check,
             "_ctx": self,

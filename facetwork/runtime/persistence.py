@@ -806,6 +806,28 @@ class PersistenceAPI(Protocol):
         """
         return 0
 
+    # Per-call journal (facetwork/runtime/journal.py). Non-abstract so a store
+    # that predates it keeps working: nothing is recorded, nothing replays.
+    def get_call_journal(self, step_id: str, seq: int, request_hash: str) -> dict | None:
+        """The recorded answer to this request at this position of this step, or None."""
+        return None
+
+    def put_call_journal(self, entry: dict) -> dict | None:
+        """Record one call; return the stored entry.
+
+        Keyed by ``(step_id, seq, request_hash)``. When an entry with that key
+        already exists (a concurrent execution recorded it first), it is NOT
+        replaced and the existing one is returned, so both executions continue
+        on the same answer.
+        """
+        return None
+
+    def delete_call_journal(
+        self, step_ids: Sequence[str], *, max_attempt: int | None = None
+    ) -> int:
+        """Delete these steps' journal entries (only attempts <= ``max_attempt`` if given)."""
+        return 0
+
     def task_cancellation_reason(
         self, task_id: str, server_id: str = "", attempt: int = 0
     ) -> str | None:

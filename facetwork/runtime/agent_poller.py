@@ -75,6 +75,7 @@ from .entities import (
 )
 from .errors import PermanentError
 from .evaluator import Evaluator, ExecutionResult, ExecutionStatus
+from .journal import abandon_journal, make_call_journal
 from .persistence import PersistenceAPI
 from .runner_config import BaseRunnerConfig
 from .task_liveness import make_task_heartbeat
@@ -766,6 +767,7 @@ class AgentPoller:
         5. On success: continue_step, resume workflow, mark task completed
         6. On failure: fail_step, mark task failed
         """
+        payload: dict = {}
         try:
             payload = dict(task.data or {})  # shallow copy to avoid mutating task.data
 
@@ -847,6 +849,17 @@ class AgentPoller:
                 runner_id=task.runner_id,
                 workflow_id=task.workflow_id,
                 step_id=task.step_id,
+                facet_name=task.name,
+                step_log=_step_log_callback,
+            )
+
+            # Per-call journal (journal.py): a later execution of this step
+            # replays the model and tool calls this one records.
+            payload["_journal"] = make_call_journal(
+                self._persistence,
+                step_id=task.step_id,
+                attempt=getattr(task, "attempt", 0) or 0,
+                workflow_id=task.workflow_id,
                 facet_name=task.name,
                 step_log=_step_log_callback,
             )
@@ -982,6 +995,8 @@ class AgentPoller:
             self._safe_save_task(task)
 
         except PermanentError as exc:
+            # A failure after the handler received its answers: drop them (journal.py).
+            abandon_journal(payload)
             # Deterministic failure — dead-letter without consuming the retry
             # budget, but still fail the step so catch/error propagation runs.
             logger.warning(
@@ -1011,6 +1026,7 @@ class AgentPoller:
             self._safe_save_task(task)
 
         except Exception as exc:
+            abandon_journal(payload)
             # Emit error step log
             try:
                 self._emit_step_log(

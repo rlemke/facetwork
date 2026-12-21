@@ -56,6 +56,8 @@ CORE_KEYS = [
     "_workflow_id",
     "_retry_count",
     "_is_retry",
+    # Per-call journal: a site without it pays again for every re-run model call.
+    "_journal",
 ]
 
 

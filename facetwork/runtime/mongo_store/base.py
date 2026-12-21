@@ -315,6 +315,20 @@ class BaseMixin:
         # can disagree about its indexes.
         self._db.run_costs.create_index("runner_id", unique=True, name="run_cost_runner_index")
 
+        # Per-call journal (journal.py). A NEW collection, so no older image can
+        # disagree about its indexes. The unique key makes concurrent executions
+        # of a step converge on the first recorded answer; the TTL drops entries
+        # nobody will replay any more.
+        journal = self._db.call_journal
+        journal.create_index(
+            [("step_id", 1), ("seq", 1), ("request_hash", 1)],
+            unique=True,
+            name="call_journal_key_index",
+        )
+        journal.create_index(
+            "created_at", expireAfterSeconds=30 * 86400, name="call_journal_ttl_index"
+        )
+
         # Tasks collection
         tasks = self._db.tasks
         tasks.create_index("uuid", unique=True, name="task_uuid_index")

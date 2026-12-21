@@ -156,6 +156,23 @@ Many features described above are now implemented and used in production example
 | **Streaming** (§2.5) | Not started | |
 | **Intelligent retry** (§2.6) | Partial | `catch` blocks provide error recovery; prompt-level retry not yet automatic |
 
+#### Re-runs replay, they do not pay again
+
+A step whose execution is lost (a runner dies, a rollout drains it) runs again
+from the start. Make model and tool calls through the step's journal and the
+re-run gets the recorded answers back, uncharged:
+
+```python
+ctx = HandlerContext.from_payload(payload)
+resp = ctx.create_message(client, model=MODEL, max_tokens=4096, messages=msgs)
+```
+
+`create_message` also charges the run's cost ledger on a live call, so it
+replaces a separate `ctx.record_usage`. `LLMHandler` journals its model and
+tool calls itself. `ClaudeAgentRunner` does not: it runs a whole workflow in one
+process, so there is no second execution to replay into. Rules and limits:
+[execution-semantics.md §4.1](../reference/execution-semantics.md#41-paid-and-side-effecting-calls-inside-a-step-the-per-call-journal).
+
 #### ANTHROPIC_API_KEY
 
 The `ANTHROPIC_API_KEY` environment variable enables live Claude API calls for prompt-block event facets. When unset, LLM handlers fall back to deterministic stubs, keeping tests and CI green without API access.

@@ -24,6 +24,7 @@ from typing import Any
 
 from .errors import TokenBudgetExceededError
 from .evaluator import Evaluator, ExecutionResult, ExecutionStatus
+from .journal import CallJournal
 from .persistence import PersistenceAPI
 from .states import StepState
 from .step import StepDefinition
@@ -726,7 +727,11 @@ class LLMHandler:
 
             user_message = self.prompt_template.format_map(SafeDict(payload))
         else:
-            user_message = f"Process the following input and use a tool to provide the result.\n\nInput: {payload}"
+            # Only the step's own parameters: the runner's injected "_" keys are
+            # callbacks whose repr carries a memory address, which put runtime
+            # internals into the prompt and made no two requests alike.
+            params = {k: v for k, v in payload.items() if not str(k).startswith("_")}
+            user_message = f"Process the following input and use a tool to provide the result.\n\nInput: {params}"
 
         messages: list[dict] = [{"role": "user", "content": user_message}]
 
@@ -735,10 +740,14 @@ class LLMHandler:
         # handler instance serves concurrent tasks of different runs.
         record = payload.get("_record_usage")
         record = record if callable(record) else None
+        # Per-call journal (journal.py): a re-run of this step replays the model
+        # and tool calls already made instead of paying for them again.
+        journal = payload.get("_journal")
+        journal = journal if isinstance(journal, CallJournal) else None
 
         # Multi-turn loop with retry
         for attempt in range(self.config.max_retries + 1):
-            result = self._multi_turn_loop(list(messages), record)
+            result = self._multi_turn_loop(list(messages), record, journal)
             if result is not None:
                 return result
 
@@ -754,7 +763,10 @@ class LLMHandler:
         return {}
 
     def _multi_turn_loop(
-        self, messages: list[dict], record: Callable[..., Any] | None = None
+        self,
+        messages: list[dict],
+        record: Callable[..., Any] | None = None,
+        journal: CallJournal | None = None,
     ) -> dict | None:
         """Run multi-turn conversation loop.
 
@@ -772,22 +784,29 @@ class LLMHandler:
                     used=self._token_usage.total_tokens,
                 )
 
-            response = self.anthropic_client.messages.create(
-                model=self.config.model,
-                max_tokens=self.config.max_tokens,
-                system=self.config.system_prompt,
-                messages=messages,
-                tools=self.tool_definitions,
-            )
+            request = {
+                "model": self.config.model,
+                "max_tokens": self.config.max_tokens,
+                "system": self.config.system_prompt,
+                "messages": messages,
+                "tools": self.tool_definitions,
+            }
+            if journal is not None:
+                # Charges the ledger itself, on a live call only.
+                response = journal.create_message(
+                    self.anthropic_client, record_usage=record, **request
+                )
+            else:
+                response = self.anthropic_client.messages.create(**request)
 
-            # Capture token usage
+            # Capture token usage (a replayed call was not spent)
             usage = getattr(response, "usage", None)
-            if usage is not None:
+            if usage is not None and not (journal is not None and journal.last_replayed):
                 self._token_usage.add(
                     getattr(usage, "input_tokens", 0),
                     getattr(usage, "output_tokens", 0),
                 )
-                if record is not None:
+                if record is not None and journal is None:
                     record(self.config.model, usage)
 
             # Check for tool_use blocks
@@ -799,8 +818,18 @@ class LLMHandler:
                 # If there are no intermediate tools to handle, return first result
                 first = tool_use_blocks[0]
 
+                def run_tool(block: Any) -> Any:
+                    name, args = block.name, block.input
+                    if journal is None:
+                        return self.tool_registry.handle(name, args)
+                    return journal.call(
+                        "tool",
+                        {"name": name, "input": args},
+                        lambda: self.tool_registry.handle(name, args),
+                    )
+
                 # Check if tool registry can handle it (intermediate tool)
-                handler_result = self.tool_registry.handle(first.name, first.input)
+                handler_result = run_tool(first)
                 if handler_result is None:
                     # No handler — this is the final answer
                     return first.input
@@ -818,7 +847,9 @@ class LLMHandler:
                                 "input": block.input,
                             }
                         )
-                        result = self.tool_registry.handle(block.name, block.input)
+                        # The first tool already ran above: running it again
+                        # would repeat its side effects.
+                        result = handler_result if block is first else run_tool(block)
                         tool_results.append(
                             {
                                 "type": "tool_result",

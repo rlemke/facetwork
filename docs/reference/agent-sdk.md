@@ -1107,6 +1107,7 @@ metadata — never return them in results.
 | `_is_retry` | `bool` | `True` if this is a reclaimed/retried task |
 | `_attempt` | `int` | This execution's claim number, the fencing token (1 on first claim, +1 per re-claim; 0 = claimed by a pre-counter runner). `HandlerContext.attempt`. Python runners only |
 | `_handler_metadata` | `dict` | From `HandlerRegistration.metadata` (if present) |
+| `_journal` | `CallJournal` | Per-call journal of this step: use `HandlerContext.create_message(client, **kw)` / `journaled(kind, request, call)` so a re-run of the step replays model and tool calls instead of paying again (see [execution-semantics.md §4.1](execution-semantics.md#41-paid-and-side-effecting-calls-inside-a-step-the-per-call-journal)). Python runners only |
 | `_fetch_step` | `callable(ref)` | Materialise a FacetRef parameter to a whole-step snapshot dict (see [9.15a FacetRef Parameters](#915a-facetref-parameters)) |
 
 #### Error Handling
