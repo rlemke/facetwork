@@ -27,6 +27,9 @@ against the version you run. Facetwork details are from this repo. How ComfyUI
 works inside, which parts are AI, and how to install it are in the
 [addendum](#addendum-how-comfyui-works-inside).
 
+*For Facetwork against workflow engines (Temporal, Camunda, Airflow, Dagster, Prefect,
+Snakemake, Nextflow), see [comparison-to-workflow-engines.md](comparison-to-workflow-engines.md).*
+
 ## 1. What each is for
 
 | | ComfyUI | Facetwork |

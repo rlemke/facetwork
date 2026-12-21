@@ -1,5 +1,9 @@
 # How our deployment compares to Hadoop, Spark and Kubernetes
 
+For Facetwork against other *workflow engines* (Temporal, Camunda, Airflow, Dagster,
+Prefect, Snakemake, Nextflow), see
+[comparison-to-workflow-engines.md](../architecture/comparison-to-workflow-engines.md).
+
 An honest assessment of Facetwork's install/setup/deploy machinery against
 platforms built for the same *shape* of problem (distribute work across many
 machines) at a different *scale* of assurance.
