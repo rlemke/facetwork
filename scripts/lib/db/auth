@@ -16,8 +16,8 @@
 # chmod-600 files (~/.facetwork/fleet-secrets.env for the application user,
 # ~/.facetwork/mongo-admin.env for the administrator) and sent over ssh stdin.
 #
-# Exit codes for status: 0 every client connection is authenticated, 1 some
-# are not (or enforcement is off), 2 could not tell.
+# Exit codes for status: 0 enforcement on (with --log: no client address that
+# never authenticated), 1 otherwise, 2 could not tell.
 """Create MongoDB users, distribute credentials, and audit who connects without them."""
 from __future__ import annotations
 
@@ -118,14 +118,17 @@ def cmd_create_users(a) -> int:
     c = _client(a.mongo)
     existing = {u["user"] for u in c.admin.command("usersInfo")["users"]}
     made = []
-    for user, roles, envfile, keys, header in (
+    plan = (
         (ADMIN_USER, [{"role": "root", "db": "admin"}], ADMIN_FILE,
          ("FW_MONGODB_ADMIN_USERNAME", "FW_MONGODB_ADMIN_PASSWORD"),
          "# Facetwork MongoDB ADMINISTRATOR credentials. chmod 600, do NOT commit, do not copy to runner hosts."),
-        (APP_USER, APP_ROLES, APP_FILE,
+        (a.app_user, APP_ROLES, APP_FILE,
          ("FW_MONGODB_USERNAME", "FW_MONGODB_PASSWORD"),
          "# Facetwork fleet per-host secrets. chmod 600, do NOT commit."),
-    ):
+    )
+    for user, roles, envfile, keys, header in plan:
+        if a.only and user != a.only:
+            continue
         if user in existing and not a.rotate:
             print(f"{user}: exists (use --rotate to set a new password)")
             continue
@@ -139,7 +142,7 @@ def cmd_create_users(a) -> int:
         _set_env_lines(envfile, {keys[0]: user, keys[1]: pw}, header)
         made.append(user)
         print(f"{user}: {'password rotated' if user in existing else 'created'}; credentials in {envfile}")
-    if made and APP_USER in made:
+    if made and a.app_user in made:
         print("next: fw db auth push HOST... so every host's runners and tools get them")
     return 0
 
@@ -190,8 +193,76 @@ def cmd_push(a) -> int:
     return 1 if bad else 0
 
 
+def cmd_drop_user(a) -> int:
+    """Drop a user, refusing the one this host's own clients are configured with."""
+    mine = {_read_env(APP_FILE).get("FW_MONGODB_USERNAME"), _read_env(ADMIN_FILE).get("FW_MONGODB_ADMIN_USERNAME")}
+    if a.user in mine:
+        print(f"refusing: {a.user} is the user this host's own credentials name", file=sys.stderr)
+        return 2
+    c = _client(a.mongo)
+    if a.user not in {u["user"] for u in c.admin.command("usersInfo")["users"]}:
+        print(f"{a.user}: no such user")
+        return 0
+    c.admin.command("dropUser", a.user)
+    print(f"{a.user}: dropped; its password no longer opens anything")
+    return 0
+
+
+def _log_audit(target: str, container: str, since: str) -> int:
+    """Per client address: connections opened in the window, and who authenticated.
+
+    The mongod log is the only record of authentication per connection
+    (currentOp shows no user on idle or monitoring connections). An address that
+    opened driver connections and authenticated NONE of them is a straggler.
+    """
+    import json
+
+    r = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target,
+         f"docker logs --since {since} {container} 2>&1"],
+        capture_output=True, text=True, timeout=180,
+    )
+    if r.returncode != 0:
+        print(f"could not read the mongod log on {target}: {r.stdout[-200:]}", file=sys.stderr)
+        return 2
+    conns: dict[str, dict] = {}
+    for line in r.stdout.splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        i, ctx, at = d.get("id"), d.get("ctx", ""), d.get("attr") or {}
+        if i == 22943:
+            conns[f"conn{at.get('connectionId')}"] = {
+                "ip": str(at.get("remote", "")).rsplit(":", 1)[0], "drv": "?", "user": None}
+        elif i == 51800 and ctx in conns:
+            conns[ctx]["drv"] = ((at.get("doc") or {}).get("driver") or {}).get("name", "?")
+        elif i == 5286306 and ctx in conns:
+            conns[ctx]["user"] = at.get("user")
+    by: dict[tuple, dict] = {}
+    for c in conns.values():
+        e = by.setdefault((c["ip"], c["drv"]), {"n": 0, "users": collections.Counter()})
+        e["n"] += 1
+        if c["user"]:
+            e["users"][c["user"]] += 1
+    print(f"mongod log, last {since}: {len(conns)} connections opened")
+    stragglers = 0
+    for (ip, drv), e in sorted(by.items()):
+        # the container's own healthcheck (mongosh ping over loopback) needs no login
+        exempt = ip.startswith("127.") and "mongosh" in drv
+        none = not e["users"] and drv != "?" and not exempt
+        stragglers += none
+        who = ", ".join(f"{u} x{n}" for u, n in e["users"].items()) or ("(healthcheck)" if exempt else "NONE")
+        print(f"  {e['n']:4d}  {ip:<18} {drv:<26} authenticated: {who}{'   <-- straggler' if none else ''}")
+    print(f"stragglers: {stragglers}")
+    return 1 if stragglers else 0
+
+
 def cmd_status(a) -> int:
     from pymongo.errors import PyMongoError
+
+    if a.log:
+        return _log_audit(a.log, a.container, a.since)
 
     enf = _enforced(a.mongo)
     if enf is None:
@@ -216,10 +287,12 @@ def cmd_status(a) -> int:
         rows[(ip, drv, who)] += 1
     unauth = sum(n for (ip, d, w), n in rows.items() if w == "-")
     total = sum(rows.values())
-    print(f"connections: {total} ({total - unauth} authenticated, {unauth} not)")
+    print(f"connections: {total} ({total - unauth} showing a user)")
     for (ip, drv, who), n in sorted(rows.items(), key=lambda kv: (kv[0][2] != "-", kv[0])):
-        print(f"  {n:4d}  {ip:<18} {drv:<28} {who if who != '-' else 'UNAUTHENTICATED'}")
-    return 0 if (unauth == 0 and enf) else 1
+        print(f"  {n:4d}  {ip:<18} {drv:<28} {who if who != '-' else '(no user shown)'}")
+    print("note: currentOp shows no user on idle and driver-monitoring connections; "
+          "use --log DB_HOST to see who actually authenticated")
+    return 0 if enf else 1
 
 
 def main() -> int:
@@ -227,13 +300,24 @@ def main() -> int:
     p.add_argument("--mongo", default=os.environ.get("FW_MONGODB_URL") or "mongodb://localhost:27017")
     sub = p.add_subparsers(dest="cmd", required=True)
     cu = sub.add_parser("create-users", help="create fw_admin and fw_app (or --rotate their passwords)")
-    cu.add_argument("--rotate", action="store_true")
+    cu.add_argument("--rotate", action="store_true",
+                    help="new password for an EXISTING user. Clients still holding the old one fail at once, "
+                         "even with enforcement off; to rotate the application user without a gap, "
+                         "create a new one with --app-user, push, roll out, then drop-user the old one")
+    cu.add_argument("--app-user", default=APP_USER, help=f"application user name (default {APP_USER})")
+    cu.add_argument("--only", help="create/rotate only this user")
+    du = sub.add_parser("drop-user", help="drop a user (refuses the one this host is configured with)")
+    du.add_argument("user")
     pu = sub.add_parser("push", help="merge the fw_app credentials into each host's fleet-secrets.env")
     pu.add_argument("hosts", nargs="+", help="ssh targets")
     pu.add_argument("--admin", action="store_true", help="also push the administrator file (database host only)")
-    sub.add_parser("status", help="users, enforcement, and which connections are unauthenticated")
+    stp = sub.add_parser("status", help="users, enforcement, open connections; --log HOST for who authenticated")
+    stp.add_argument("--log", metavar="SSH_TARGET", help="audit authentication from the mongod log on the database host")
+    stp.add_argument("--container", default="facetwork-mongodb")
+    stp.add_argument("--since", default="10m")
     a = p.parse_args()
-    return {"create-users": cmd_create_users, "push": cmd_push, "status": cmd_status}[a.cmd](a)
+    return {"create-users": cmd_create_users, "push": cmd_push, "status": cmd_status,
+            "drop-user": cmd_drop_user}[a.cmd](a)
 
 
 if __name__ == "__main__":

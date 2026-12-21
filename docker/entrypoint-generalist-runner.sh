@@ -36,7 +36,8 @@ set -euo pipefail
 read -r -a DOMAINS <<< "${FW_DOMAIN_NAMES//,/ }"
 
 echo "==> generalist runner over ${#DOMAINS[@]} domain(s): ${DOMAINS[*]}"
-echo "    mongodb=$FW_MONGODB_URL"
+# the URL carries the fleet's credentials: never print the password
+echo "    mongodb=$(printf '%s' "$FW_MONGODB_URL" | sed -E 's#(mongodb(\+srv)?://[^:/@]+):[^@]*@#\1:***@#')"
 
 # Every domain must be baked. A generalist deliberately does NOT fall back to
 # pip-installing a bind-mount the way the per-domain entrypoint does: that

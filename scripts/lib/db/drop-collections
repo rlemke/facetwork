@@ -68,7 +68,7 @@ COLLECTIONS=(
 echo "=== Facetwork: Empty All Collections ==="
 echo ""
 echo "  Database:    $DATABASE"
-echo "  Server:      $MONGO_URL"
+echo "  Server:      $(fw_redact_url "$MONGO_URL")"
 echo "  Collections: ${#COLLECTIONS[@]}"
 if [ "$DROP_MODE" = true ]; then
     echo "  Mode:        DROP (removes indexes)"

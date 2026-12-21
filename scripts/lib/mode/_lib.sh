@@ -276,7 +276,7 @@ _mode_apply() {
     FW_MONGODB_URL="$("$FW_ROOT/.venv/bin/python" -m facetwork.servers --resolve-url "$mongo" 2>/dev/null || echo "$mongo")"
     FW_S3_ENDPOINT="$("$FW_ROOT/.venv/bin/python" -m facetwork.servers --resolve-url "$s3" 2>/dev/null || echo "$s3")"
     export FW_MONGODB_URL FW_S3_ENDPOINT
-    echo "  infra for '$target': mongo=$FW_MONGODB_URL s3=$FW_S3_ENDPOINT"
+    echo "  infra for '$target': mongo=$(fw_redact_url "$FW_MONGODB_URL") s3=$FW_S3_ENDPOINT"
 
     echo "=== restarting the fleet-agent so it re-resolves infra for '$target' ==="
     if [ "$(uname -s)" = "Darwin" ]; then

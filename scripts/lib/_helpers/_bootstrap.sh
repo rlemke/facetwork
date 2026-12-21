@@ -63,6 +63,14 @@ fi
 # template). Prints nothing when there is no catalog. ALWAYS exits 0: callers
 # use it inside `$(…)` under `set -e`, where a declining lookup would otherwise
 # abort the caller with no output at all.
+# A URL for printing: the password in a mongodb://user:pw@host URL becomes ***.
+# Every echo of a Mongo URL goes through this. The fleet agent hands runner/start
+# the CREDENTIALED URL, and on 2026-12-21 a bare echo of it wrote the fw_app
+# password into the fleet-agent log on every host.
+fw_redact_url() {
+    printf '%s' "$1" | sed -E 's#(mongodb(\+srv)?://[^:/@[:space:]]+):[^@[:space:]]*@#\1:***@#g'
+}
+
 fw_service_host() {
     local py="$FW_ROOT/.venv/bin/python3"
     [ -x "$py" ] || py="python3"

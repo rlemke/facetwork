@@ -31,7 +31,8 @@ set -euo pipefail
 export REPO_ROOT="/app"
 
 echo "==> main runner — seeding in-repo examples"
-echo "    mongodb=$FW_MONGODB_URL"
+# the URL carries the fleet's credentials: never print the password
+echo "    mongodb=$(printf '%s' "$FW_MONGODB_URL" | sed -E 's#(mongodb(\+srv)?://[^:/@]+):[^@]*@#\1:***@#')"
 echo "    examples=/app/examples"
 
 python -m facetwork.examples --seed

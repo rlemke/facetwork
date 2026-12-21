@@ -65,18 +65,39 @@ every login. So:
 need no rollback: with enforcement off, an authenticated connection and an
 unauthenticated one behave the same.
 
-`fw db auth create-users --rotate` sets new passwords. Rotating `fw_app`
-means repeating steps 2–4 at once, because the old password stops working the
-moment the new one is set.
+**Rotating the application password.** Once a user exists, MongoDB rejects a
+client that presents a wrong password even while enforcement is off, so
+changing `fw_app`'s password in place (`--rotate`) breaks every new
+connection until each client is recreated. Rotate with a second user instead:
+
+1. `fw db auth create-users --app-user fw_app2 --only fw_app2`
+2. `fw db auth push HOST…`
+3. roll out (and restart what the fleet does not manage)
+4. confirm in the mongod log that new connections authenticate as `fw_app2`
+5. `fw db auth drop-user fw_app`, after which the old password opens nothing
+
+This was first needed on 2026-12-21, an hour after the users were created: three
+places printed the URL the agent hands containers (`runner/start`, the runner
+entrypoints and the Java gh-router), which wrote the `fw_app` password into
+the fleet-agent log on every host and into each container's log. They print
+through `fw_redact_url` (shell) and `mongo_auth.redact` (Python) now; a new
+print of a Mongo URL must do the same.
 
 ## 3. `fw db auth status`
 
-Exit **0** when enforcement is on and every client connection is
-authenticated, **1** when either is not, **2** when it cannot tell. It reads
-`currentOp` with `$all`, so it sees idle connections too, and groups them by
-client address, driver and authenticated user. A host still listed as
-UNAUTHENTICATED after a rollout is running something the rollout did not
-recreate.
+Exit **0** when enforcement is on, **1** when it is off, **2** when it cannot
+tell; with `--log`, 0 means no straggler. Lists the users and whether
+enforcement is on, and groups the open connections by client address and driver. ⚠️ **`currentOp` cannot say who is
+authenticated**: idle connections carry no user at all, and every driver keeps
+monitoring connections (the streaming `hello`) that never log in, by design.
+Measured 2026-12-21 after the rollout: every runner process authenticated, and
+`currentOp` still showed all but one connection without a user. The
+authoritative record is mongod's own log, where each new connection either logs
+`Successfully authenticated` (id 5286306) or does not: PyMongo opens two
+unauthenticated monitoring connections per authenticated pool connection, the
+Java driver three. A client address with connections in the log and **no**
+authentication at all is a straggler. `status --log` reads it on the database
+host over ssh.
 
 ## 4. What this does not cover
 

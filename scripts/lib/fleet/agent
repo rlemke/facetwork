@@ -225,7 +225,13 @@ _SELF_SOURCES = (__file__,
                  os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "..", "_helpers", "_fleet_lib.py"),
                  os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                              "..", "_helpers", "_routers.py"))
+                              "..", "_helpers", "_routers.py"),
+                 # what decides the credentials in every container's URL: on
+                 # 2026-12-21 one host's agent had re-executed on an edit to
+                 # this file, kept the mongo_auth from before it gained its
+                 # secrets-file fallback, and recreated 9 runners without them
+                 os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "..", "..", "..", "facetwork", "mongo_auth.py"))
 
 
 def _source_fingerprint() -> tuple:

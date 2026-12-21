@@ -21,7 +21,8 @@ HANDLERS_ROOT="${FW_HANDLERS_ROOT:-/handlers}"
 DOMAIN_DIR="$HANDLERS_ROOT/$FW_DOMAIN_REPO"
 
 echo "==> domain=$FW_DOMAIN_NAME repo=$FW_DOMAIN_REPO"
-echo "    mongodb=$FW_MONGODB_URL"
+# the URL carries the fleet's credentials: never print the password
+echo "    mongodb=$(printf '%s' "$FW_MONGODB_URL" | sed -E 's#(mongodb(\+srv)?://[^:/@]+):[^@]*@#\1:***@#')"
 echo "    handlers=$DOMAIN_DIR"
 
 # Resolve the domain's source. Precedence:
