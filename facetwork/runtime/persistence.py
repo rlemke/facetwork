@@ -635,6 +635,23 @@ class PersistenceAPI(Protocol):
                 return True
         return False
 
+    def last_completed_task_time_for_step(self, step_id: str) -> int:
+        """``updated`` (ms) of the step's newest COMPLETED task, or 0 if none.
+
+        The stuck-step sweep uses it to leave a step alone while its finished
+        task's result is still being applied (see service._leaf_step_too_recent).
+        """
+        from .entities import TaskState
+
+        return max(
+            (
+                int(t.updated or 0)
+                for t in self.get_tasks_by_step(step_id)
+                if t.state == TaskState.COMPLETED
+            ),
+            default=0,
+        )
+
     def has_dead_letter_task_for_step(self, step_id: str) -> bool:
         """Return True if ``step_id`` has a DEAD_LETTER task.
 

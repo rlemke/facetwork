@@ -268,6 +268,9 @@ class TestCrashRecovery:
         )
         # Someone resets the step after that decision (Retry / Re-run From Here):
         step = store.get_step(a.step_id)
+        # ... some time after the step was stored (the sweep leaves a step
+        # stored within _SWEEP_LEAF_GRACE_MS alone; this one is minutes old).
+        step.start_time = 5
         store.save_step(step)  # stamps last_modified = now >> decided_at 5
         svc._sweep_workflow_steps(result.workflow_id)
         [fresh] = approvals.list_pending(store)

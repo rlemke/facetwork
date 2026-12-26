@@ -285,7 +285,13 @@ class StepMixin(_MixinBase):
         # dropped too: it is the same stale copy.
         stale_step_ids = self._stale_event_task_steps(changes, kwargs)
 
+        # Stamp when each new step was first stored (save_step does the same):
+        # the stuck-step sweep leaves a step this young alone, because a wide
+        # fan-out writes all its steps before any of their tasks.
+        _stored_at = _current_time_ms()
         for step in changes.created_steps:
+            if not step.start_time:
+                step.start_time = _stored_at
             doc = self._step_to_doc(step)
             try:
                 self._db.steps.insert_one(doc, **kwargs)

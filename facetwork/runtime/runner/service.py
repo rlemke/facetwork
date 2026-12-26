@@ -151,6 +151,51 @@ _SWEEP_DRAIN_MAX_STEPS = 400
 _SWEEP_DRAIN_MAX_MS = 20_000
 _SWEEP_MAX_MS = 1500
 
+# A leaf (EventTransmit) step is only "stuck" once it has been quiet this long.
+# The sweep used to create a task for any EventTransmit step with no pending or
+# running task, and two ordinary moments look exactly like that:
+#
+# * a wide fan-out's commit writes every step first and every task after it,
+#   with no transaction between them (2,940 steps 28-34 s, their tasks 47-54 s);
+# * a task has COMPLETED and continue_step has not yet moved its step on.
+#
+# Measured 2026-12-24 on a TESS sector run: 159 of 3,120 SearchChunk tasks were
+# such duplicates, 100 created inside the commit window and 59 within a second
+# of the first task completing. Each re-ran a 50-star chunk. The sweep writes
+# with save_task, so the commit-time guard (persistence.is_stale_event_task)
+# never saw them.
+_SWEEP_LEAF_GRACE_MS = 120_000
+
+
+def _leaf_step_too_recent(
+    start_time: int,
+    last_modified: int,
+    last_completed: int,
+    now: int,
+    grace_ms: int = _SWEEP_LEAF_GRACE_MS,
+) -> bool:
+    """Whether a leaf step with no live task is too recent to call stuck.
+
+    ``start_time`` is when the step was first stored (0 = unknown, as on
+    steps written before commits stamped it), ``last_completed`` the
+    ``updated`` of its newest completed task (0 = none).
+
+    Too recent when the step was stored within the grace (its task may still be
+    on its way in the same commit), or when a task completed within the grace
+    and nothing has written the step since (continue_step is about to apply
+    it). A step written AFTER its task completed was reset on purpose (retry,
+    re-run, repair all go through save_step), so that case is not deferred.
+    After the grace the sweep recreates the task as before, which is the
+    recovery for a runner that died between completing a task and applying it.
+    """
+    if start_time and now - start_time < grace_ms:
+        return True
+    return bool(
+        last_completed
+        and last_completed >= (last_modified or 0)
+        and now - last_completed < grace_ms
+    )
+
 
 class _SweepBudget:
     """A shared per-invocation budget for the stuck-step sweep: at most
@@ -1818,6 +1863,11 @@ class RunnerService(BaseRunner):
                 continue  # block-level step, not an event facet
             if self._persistence.has_active_task_for_step(step.id):
                 continue
+            # The list above is a snapshot taken at the start of the pass; read
+            # the step again so one that moved on since is left alone.
+            fresh = self._persistence.get_step(step.id)
+            if fresh is None or fresh.state != StepState.EVENT_TRANSMIT:
+                continue
 
             # A decided approval whose step is still waiting crashed between
             # the decision and its resume. Replay the STORED decision; creating
@@ -1832,6 +1882,21 @@ class RunnerService(BaseRunner):
                     self._replay_decided_approval(workflow_id, step.id, task_id=decided)
                     continue
                 # No unapplied decision: a reset step gets a fresh approval below.
+
+            # Not stuck yet, only between two writes (see _SWEEP_LEAF_GRACE_MS).
+            if _leaf_step_too_recent(
+                int(getattr(fresh, "start_time", 0) or 0),
+                int(getattr(fresh, "last_modified", 0) or 0),
+                self._persistence.last_completed_task_time_for_step(step.id),
+                _current_time_ms(),
+            ):
+                logger.debug(
+                    "Sweep left %s (%s) for later: stored or completed within %ds",
+                    step.id[:12],
+                    facet_name,
+                    _SWEEP_LEAF_GRACE_MS // 1000,
+                )
+                continue
 
             # A dead-lettered task means this step's work was permanently
             # abandoned (retries exhausted). Do NOT recreate a fresh

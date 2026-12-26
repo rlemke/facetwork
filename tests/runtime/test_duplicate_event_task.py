@@ -164,3 +164,33 @@ def test_the_first_task_of_a_new_step_is_created(store):
     ch.add_created_task(_task(step))
     store.commit(ch)
     assert len(_tasks(store, step)) == 1
+
+
+# --- What the stuck-step sweep reads (service._leaf_step_too_recent) ---
+
+
+def test_a_committed_new_step_records_when_it_was_stored(store):
+    """A fan-out commit writes its steps well before their tasks; the sweep
+    needs the step's own stored time to leave it alone meanwhile."""
+    s = StepDefinition.create(
+        workflow_id="wf",
+        object_type=ObjectType.VARIABLE_ASSIGNMENT,
+        facet_name="ns.Work",
+        statement_id="s3",
+        block_id="b1",
+    )
+    s.start_time = 0
+    before = int(time.time() * 1000)
+    ch = IterationChanges()
+    ch.add_created_step(s)
+    store.commit(ch)
+    assert store.get_step(s.id).start_time >= before
+
+
+def test_last_completed_task_time(store):
+    step = _step(store)
+    assert store.last_completed_task_time_for_step(step.id) == 0
+    store.save_task(_task(step, TaskState.COMPLETED, updated=1_000))
+    store.save_task(_task(step, TaskState.COMPLETED, updated=3_000))
+    store.save_task(_task(step, TaskState.FAILED, updated=9_000))
+    assert store.last_completed_task_time_for_step(step.id) == 3_000

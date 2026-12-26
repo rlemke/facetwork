@@ -37,6 +37,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import facetwork.runtime.runner.service as svc_module
 from facetwork.runtime import (
     Evaluator,
     ExecutionStatus,
@@ -3134,6 +3135,9 @@ class TestSweepStuckSteps:
             statement_name="s1",
             facet_name=facet_name,
             attributes=attrs,
+            # Stored well before the sweep: a step is only stuck once it has
+            # been quiet past svc._SWEEP_LEAF_GRACE_MS.
+            start_time=_current_time_ms() - 10 * 60_000,
         )
 
     def test_sweep_runs_without_import_errors(self, service, store, runner_def):
@@ -3167,6 +3171,87 @@ class TestSweepStuckSteps:
         assert task.workflow_id == workflow_id
         assert task.state == TaskState.PENDING
         assert task.runner_id == "runner-1"
+
+    # --- Duplicate tasks (measured 2026-12-24: 159 of 3,120 on a TESS sector) ---
+
+    def _completed_task(self, step, workflow_id, updated):
+        return TaskDefinition(
+            uuid=generate_id(),
+            name=step.facet_name,
+            runner_id="runner-1",
+            workflow_id=workflow_id,
+            flow_id="",
+            step_id=step.id,
+            state=TaskState.COMPLETED,
+            created=updated - 1000,
+            updated=updated,
+            task_list_name="default",
+            data={},
+        )
+
+    def test_sweep_leaves_a_just_stored_step_alone(self, service, store, runner_def):
+        """A fan-out commit writes its steps before their tasks (20 s apart on
+        2,940 steps); a step that young has a task on its way."""
+        _, workflow_id = runner_def
+        step = self._make_event_step(workflow_id)
+        step.start_time = _current_time_ms() - 5_000
+        store.save_step(step)
+        service._sweep_workflow_steps(workflow_id)
+        assert store.get_task_for_step(step.id) is None
+
+    def test_sweep_leaves_a_step_whose_task_just_completed(self, service, store, runner_def):
+        """Between a task completing and continue_step moving the step on."""
+        _, workflow_id = runner_def
+        step = self._make_event_step(workflow_id)
+        store.save_step(step)
+        store.save_task(self._completed_task(step, workflow_id, _current_time_ms() + 1))
+        service._sweep_workflow_steps(workflow_id)
+        assert [t.state for t in store.get_tasks_by_step(step.id)] == [TaskState.COMPLETED]
+
+    def test_sweep_recovers_a_step_whose_result_was_never_applied(self, service, store, runner_def):
+        """A runner that died between completing a task and applying it: past
+        the grace the sweep recreates the task, as it always has."""
+        _, workflow_id = runner_def
+        step = self._make_event_step(workflow_id)
+        store.save_step(step)
+        old = _current_time_ms() + 1 - 2 * svc_module._SWEEP_LEAF_GRACE_MS
+        # stored step older than the completion: nothing reset it since
+        step.last_modified = old - 1
+        store._steps[step.id].last_modified = old - 1
+        store.save_task(self._completed_task(step, workflow_id, old))
+        service._sweep_workflow_steps(workflow_id)
+        states = sorted(t.state for t in store.get_tasks_by_step(step.id))
+        assert states == sorted([TaskState.COMPLETED, TaskState.PENDING])
+
+    def test_sweep_reruns_a_step_reset_after_its_task_completed(self, service, store, runner_def):
+        """A deliberate reset writes the step after the task completed."""
+        _, workflow_id = runner_def
+        step = self._make_event_step(workflow_id)
+        store.save_task(self._completed_task(step, workflow_id, _current_time_ms() - 5_000))
+        store.save_step(step)  # stamps last_modified = now, after the completion
+        service._sweep_workflow_steps(workflow_id)
+        assert any(t.state == TaskState.PENDING for t in store.get_tasks_by_step(step.id))
+
+    def test_sweep_rereads_a_step_that_moved_on_since_its_snapshot(
+        self, service, store, runner_def
+    ):
+        _, workflow_id = runner_def
+        step = self._make_event_step(workflow_id)
+        stale = step.clone()
+        step.state = StepState.STATEMENT_BLOCKS_BEGIN
+        store.save_step(step)
+        with patch.object(store, "get_stuck_steps_for_workflow", return_value=[stale]):
+            service._sweep_workflow_steps(workflow_id)
+        assert store.get_task_for_step(step.id) is None
+
+    def test_leaf_step_too_recent_rules(self):
+        f, g, now = svc_module._leaf_step_too_recent, svc_module._SWEEP_LEAF_GRACE_MS, 10**13
+        assert f(now - 1, 0, 0, now)  # just stored
+        assert not f(0, 0, 0, now)  # stored before commits stamped it
+        assert not f(now - g, 0, 0, now)
+        assert f(now - 2 * g, now - 2 * g, now - 1, now)  # just completed, untouched
+        assert not f(now - 2 * g, now, now - 1, now)  # reset after completing
+        assert not f(now - 2 * g, now - 3 * g, now - g, now)  # completed long ago
 
     def test_sweep_fails_dead_lettered_step_instead_of_resurrecting(
         self, service, store, runner_def

@@ -117,6 +117,15 @@ class TaskMixin(_MixinBase):
             > 0
         )
 
+    def last_completed_task_time_for_step(self, step_id: str) -> int:
+        """``updated`` of the step's newest completed task, or 0 (see base docstring)."""
+        doc = self._db.tasks.find_one(
+            {"step_id": step_id, "state": "completed"},
+            {"updated": 1},
+            sort=[("updated", -1)],
+        )
+        return int((doc or {}).get("updated") or 0)
+
     def has_dead_letter_task_for_step(self, step_id: str) -> bool:
         """Return True if ``step_id`` has a dead-lettered task (see base docstring).
 
